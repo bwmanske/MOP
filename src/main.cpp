@@ -17,7 +17,7 @@ enum Command {
     Overview=100, Library, Review, Compare, Encoding, Quarantine, Activity, Preferences,
     Locations=200, Appearance, Scanning, Limits, Playback, Encoder, Services, Recovery, Startup,
     Apply=300, Revert, Import, Export, Dry, Light, Dark, Sources, Plex, Add, Remove,
-    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, FirstField=500
+    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, ModeBanner, FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
 const wchar_t* icons[]={L"\uE80F",L"\uE8F1",L"\uE9D5",L"\uE7C4",L"\uE714",L"\uE72E",L"\uE81C",L"\uE713"};
@@ -79,7 +79,8 @@ HICON appIcon() {
 
 struct Window {
     HWND hwnd{};
-    Settings saved, draft;
+    Settings saved, draft, disk;
+    bool hadConfig=false;
     fs::path config;
     int page=Overview, tab=Locations, w=0, h=0;
     bool source=true, building=false, inTray=false;
@@ -89,6 +90,7 @@ struct Window {
     size_t toolIndex=0;
     double scale=1;
     int xOffset=0, yOffset=0;
+    HWND banner{}, modeButton{};
     void scroll(int bar,int value) {
         int& offset=bar==SB_HORZ?xOffset:yOffset;
         SetScrollPos(hwnd,bar,value,TRUE);
@@ -97,6 +99,7 @@ struct Window {
         int dx=bar==SB_HORZ?offset-dest:0, dy=bar==SB_VERT?offset-dest:0;
         offset=dest;
         for (auto c:controls) {
+            if (c==banner || c==modeButton) continue;
             RECT r{};
             GetWindowRect(c,&r);
             MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
@@ -105,15 +108,16 @@ struct Window {
         RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
     }
     void reveal(HWND c) {
-        if (!c || building || !IsChild(hwnd,c)) return;
+        if (!c || c==modeButton || building || !IsChild(hwnd,c)) return;
         RECT r{},area{};
         GetClientRect(hwnd,&area);
         GetWindowRect(c,&r);
         MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
         if (r.left<0 || r.right>area.right)
             scroll(SB_HORZ,xOffset+(r.left<0?r.left:r.right-area.right));
-        if (r.top<0 || r.bottom>area.bottom)
-            scroll(SB_VERT,yOffset+(r.top<0?r.top:r.bottom-area.bottom));
+        int top=px(50);
+        if (r.top<top || r.bottom>area.bottom)
+            scroll(SB_VERT,yOffset+(r.top<top?r.top-top:r.bottom-area.bottom));
     }
     HFONT fonts[4]{};
     COLORREF colors[13]{};
@@ -179,7 +183,37 @@ struct Window {
         for (auto& l:labels) draw(dc,l.rect,l.text,l.font,l.color);
         EndPaint(hwnd,&ps);
     }
+    // The mode banner and action are siblings above the scrollable controls.
+    // Size both against the real viewport, never the expanded content canvas.
+    void createHeader(int width) {
+        bool dry=saved.on(L"dry");
+        auto text=dry?L"DRY RUN":L"LIVE MODE";
+        banner=CreateWindowExW(0,L"STATIC",text,WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|SS_OWNERDRAW|SS_NOTIFY,
+            0,0,width,px(50),hwnd,HMENU(INT_PTR(ModeBanner)),nullptr,nullptr);
+        controls.push_back(banner);
+        modeButton=child(Dry,dry?L"Review live mode":L"Switch to Dry Run",0,8,178,34);
+        SetWindowPos(banner,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        SetWindowPos(modeButton,HWND_TOP,width-px(194),px(8),px(178),px(34),SWP_NOACTIVATE);
+    }
+    void paintHeader(DRAWITEMSTRUCT& d) {
+        bool dry=saved.on(L"dry");
+        Color fg=dry?Ink:Warning;
+        auto width=d.rcItem.right;
+        fill(d.hDC,d.rcItem,dry?Tint:Amber);
+        int x=16;
+        if (width>=px(650)) {
+            fill(d.hDC,rect(0,0,174,50),Rail);
+            draw(d.hDC,rect(20,4,148,42),L"MOP",Heading,RailInk);
+            x=198;
+        }
+        draw(d.hDC,rect(x,10,138,28),dry?L"✓   DRY RUN":L"⚠   LIVE MODE",Bold,fg);
+        RECT detail{px(x+144),px(10),width-px(212),px(38)};
+        if (detail.right-detail.left>px(110))
+            draw(d.hDC,detail,dry?L"Media stays unchanged. Settings can be saved.":
+                 L"Live mode permits changes. Processing is inactive in Phase 1.",Body,fg);
+    }
     void buttonPaint(DRAWITEMSTRUCT& d) {
+        if (d.CtlID==ModeBanner) { paintHeader(d); return; }
         int id=int(d.CtlID);
         bool side=id>=Overview && id<=Preferences;
         bool selected=id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
@@ -212,7 +246,7 @@ struct Window {
     HWND child(int id,Text name,int x,int y,int width,int height,bool edit=false) {
         auto r=rect(x,y,width,height);
         HWND c=CreateWindowExW(edit?WS_EX_CLIENTEDGE:0,edit?L"EDIT":L"BUTTON",name.c_str(),
-            WS_CHILD|WS_VISIBLE|WS_TABSTOP|(edit?ES_AUTOHSCROLL:BS_OWNERDRAW),
+            WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|WS_TABSTOP|(edit?ES_AUTOHSCROLL:BS_OWNERDRAW),
             r.left,r.top,r.right-r.left,r.bottom-r.top,hwnd,HMENU(INT_PTR(id)),nullptr,nullptr);
         controls.push_back(c);
         SendMessageW(c,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
@@ -300,7 +334,7 @@ struct Window {
         if (!temporary) child(Remove,L"Remove",535,168,86,30);
         auto r=rect(220,205,split-240,85);
         HWND list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",nullptr,
-            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
+            WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
             r.left,r.top,r.right-r.left,r.bottom-r.top,hwnd,HMENU(INT_PTR(RootList)),nullptr,nullptr);
         controls.push_back(list);
         SendMessageW(list,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
@@ -514,6 +548,7 @@ struct Window {
             SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
         }
         GetClientRect(hwnd,&client);
+        int viewportWidth=client.right;
         client.right=std::max(client.right,LONG(px(1060)));
         client.bottom=std::max(client.bottom,LONG(px(695)));
         if (scale<=0) { building=false; return; }
@@ -528,13 +563,8 @@ struct Window {
                 i==Symbol?L"Segoe MDL2 Assets":L"Segoe UI");
         }
         box(0,0,174,h,Rail);
-        label(20,9,148,L"MOP",Heading,RailInk,42);
         for (int i=0;i<8;++i) child(Overview+i,nav[i],0,i==7?h-85:72+i*49,174,45);
-        bool dry=saved.on(L"dry");
-        box(174,0,w-174,50,dry?Tint:Amber);
-        label(198,10,140,dry?L"✓   DRY RUN":L"⚠   LIVE MODE",Bold,dry?Ink:Warning);
-        label(342,10,w-570,dry?L"Media stays unchanged. Settings can be saved.":L"Live mode permits changes. Processing is inactive in Phase 1.",Body,dry?Ink:Warning);
-        child(Dry,dry?L"Review live mode":L"Switch to Dry Run",w-206,8,178,34);
+        createHeader(viewportWidth);
         if (page==Preferences) settings();
         else if (page==Overview) overview();
         else {
@@ -626,7 +656,15 @@ struct Window {
         palette();
         for (;;) {
             try {
-                saved=fs::exists(config)?load(config):defaults(true);
+                hadConfig=fs::exists(config);
+                disk=hadConfig?readStartup(config):defaults(true);
+                saved=disk;
+                if (!locationIssue(saved).empty()) {
+                    saved.values.at(L"dry")=L"1";
+                    page=Preferences;
+                    tab=Locations;
+                    notice=L"Dry Run active. Correct the folder conflict and save.";
+                }
                 draft=saved;
                 return true;
             } catch (...) {
@@ -653,6 +691,24 @@ struct Window {
     bool discard() {
         return saved==draft || ask(L"Discard unsaved settings?");
     }
+    void enableDryRun() {
+        // Protection takes effect even when the disk is unavailable.
+        saved.values.at(L"dry")=draft.values.at(L"dry")=L"1";
+        refresh();
+        try {
+            if (hadConfig) protectStartup(config,disk);
+            else {
+                fs::create_directories(config.parent_path());
+                save(config,saved,false);
+            }
+            disk=saved;
+            hadConfig=true;
+            notice=L"Dry Run saved separately";
+        } catch (...) {
+            notice=L"Dry Run active for this session only";
+            warn(L"Dry Run is active now, but could not be saved. Check the settings file and permissions. The next launch may restore Live mode.");
+        }
+    }
     bool persist(const Settings& next) {
         auto issue=validate(next);
         if (!issue.empty()) { warn(issue); return false; }
@@ -660,12 +716,13 @@ struct Window {
             !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 1 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
-            if (fs::exists(config) && !(load(config)==saved)) {
+            if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
                 warn(L"Settings changed outside this window. Restart before saving.");
                 return false;
             }
-            save(config,next,fs::exists(config));
-            saved=next;
+            save(config,next,hadConfig);
+            hadConfig=true;
+            disk=saved=next;
             notice=L"Settings saved";
             return true;
         } catch (...) {
@@ -808,8 +865,9 @@ struct Window {
             catch (...) { warn(L"Could not transfer settings. Use a valid MOP file for import or a new filename for export."); }
             break;
         case Dry: {
+            if (!saved.on(L"dry")) { enableDryRun(); break; }
             auto next=saved;
-            next.values.at(L"dry")=saved.on(L"dry")?L"0":L"1";
+            next.values.at(L"dry")=L"0";
             if (!persist(next)) return;
             draft.values.at(L"dry")=saved.values.at(L"dry");
             notice=L"Mode saved separately";
@@ -976,6 +1034,13 @@ int run(HINSTANCE instance,int show) {
     if (!hwnd) return 1;
     SetPropW(hwnd,key.c_str(),HANDLE(INT_PTR(1)));
     ShowWindow(hwnd,show);
+    // A conflict detected on launch must not silently restore Live mode
+    // the next time the mapping changes. Only the lock holder may save.
+    if (app.saved.on(L"dry") && !app.disk.on(L"dry")) {
+        app.enableDryRun();
+        app.notice=L"Dry Run active. Correct the folder conflict and save.";
+        app.refresh();
+    }
     MSG msg{};
     while (GetMessageW(&msg,nullptr,0,0)>0) {
         if (msg.message==WM_KEYDOWN && (GetKeyState(VK_CONTROL)&0x8000)) {

@@ -29,6 +29,8 @@ Text toolStatus(const Text& path, const Text& expected = {});
 Text locationIssue(const Settings&);
 void recover(const fs::path& config, Settings settings);
 Text validate(const Settings&);
+Settings readStartup(const fs::path&);
+void protectStartup(const fs::path&, const Settings& expected);
 Settings load(const fs::path&);
 void save(const fs::path&, const Settings&, bool replace);
 Text instanceName(const Text& data);

@@ -25,5 +25,8 @@ if(BUILD_TESTING)
   target_link_libraries(window_tests PRIVATE preferences)
   add_dependencies(window_tests MOP)
   add_test(NAME window COMMAND window_tests $<TARGET_FILE:MOP>)
-  set_tests_properties(window PROPERTIES TIMEOUT 30)
+  add_test(NAME mode_conflict COMMAND "${CMAKE_COMMAND}" -E env
+    "MOP_TEST_BINARY=$<TARGET_FILE:window_tests>" "MOP_TEST_APP=$<TARGET_FILE:MOP>"
+    powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1" -WindowTest)
+  set_tests_properties(window mode_conflict PROPERTIES TIMEOUT 30)
 endif()

@@ -1,3 +1,4 @@
+param([switch]$WindowTest)
 $ErrorActionPreference = 'Stop'
 $base = (Get-Location).Path
 $fixture = Join-Path $base ([guid]::NewGuid().ToString())
@@ -7,7 +8,11 @@ New-Item -ItemType Directory -Path $fixture | Out-Null
 try {
     New-Item -ItemType Directory -Path $target | Out-Null
     New-Item -ItemType Junction -Path $aliasPath -Target $target | Out-Null
-    & $env:MOP_TEST_BINARY $target $aliasPath
+    if ($WindowTest) {
+        & $env:MOP_TEST_BINARY $env:MOP_TEST_APP $target $aliasPath
+    } else {
+        & $env:MOP_TEST_BINARY $target $aliasPath
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Junction identity regression' }
 }
 finally {

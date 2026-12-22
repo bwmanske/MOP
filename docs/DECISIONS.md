@@ -263,3 +263,7 @@ The user approved WORK_FLOWS.md and all seven screen mockups. Phase 1 covers the
 ### Phase 1 corrective review
 
 The user approved correcting the three pre-merge findings and six interface and recovery improvements on the Phase 1 branch. Resolve directory aliases and keep the session lock stable when the data folder appears. Show Source, Plex and temporary work together with safety checks. Preserve readable text and themed prompts, distinguish tool availability from path configuration, provide settings recovery and embed a dedicated application icon. Phase 2 and merging remain on hold.
+
+### Final Phase 1 mode review
+
+The user approved keeping the mode indicator and switch visible while the workspace scrolls. Entering Dry Run must remain possible during a location conflict. Allow editing the conflicting paths directly. Continue to block Live mode and ordinary saves of conflicting paths. The implementation also starts in Dry Run on a newly detected startup conflict and warns if protection cannot be persisted.

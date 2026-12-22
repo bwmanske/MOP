@@ -190,7 +190,10 @@ bool validHours(const Text& hours) {
     int start=number(hours.substr(0,2)), end=number(hours.substr(3));
     return start>=0 && start<24 && end>=0 && end<24 && start!=end;
 }
-Text validate(const Settings& s) {
+// A drive remap can change the relationship between two valid paths.
+// Keep that runtime check separate from reading a settings snapshot.
+static Text checkLocations(const Settings&, bool checkOverlap);
+static Text checkSettings(const Settings& s, bool checkOverlap) {
     auto& v = s.values;
     if (!sameKeys(v,defaults().values)) return L"Invalid settings fields or control characters.";
     for (auto k : {L"dark",L"dry",L"tray",L"notify",L"hardware",L"router"})
@@ -223,9 +226,11 @@ Text validate(const Settings& s) {
             number(host.at(L"limit"))<0 || number(host.at(L"peak"))<0)
             return L"Check the host scan count, bandwidth and override hours.";
     }
-    return locationIssue(s);
+    return checkLocations(s,checkOverlap);
 }
-Text locationIssue(const Settings& s) {
+Text validate(const Settings& s) { return checkSettings(s,true); }
+Text locationIssue(const Settings& s) { return checkLocations(s,true); }
+static Text checkLocations(const Settings& s, bool checkOverlap) {
     const auto& v=s.values;
     std::vector<std::pair<Text,Text>> paths;
     for (auto k : {L"data",L"TV",L"Movie",L"Encode",L"Quarantine",L"backup"})
@@ -241,12 +246,14 @@ Text locationIssue(const Settings& s) {
         }
     }
     if (!v.at(L"temporary").empty()) paths.emplace_back(L"Temporary work",v.at(L"temporary"));
+    for (auto& [role,path] : paths)
+        if (!isPath(path)) return role+L" needs a valid absolute drive or UNC path.";
+    if (!checkOverlap) return {};
     // Check both the typed hierarchy and its resolved target. A junction
     // inside a source must not hide a destination behind a different name.
     for (bool resolve : {false,true}) {
         std::map<Text,Text> seen;
         for (auto& [role,path] : paths) {
-            if (!isPath(path)) return role+L" needs a valid absolute drive or UNC path.";
             Text id=resolve?identity(path):logical(path);
             for (auto& [other,label] : seen) {
                 bool nested=id!=other && id.find(other)==0;
@@ -271,7 +278,7 @@ Text instanceName(const Text& data) {
 
 // A versioned UTF-16 document. Only known fields can be round-tripped.
 // A short or malformed file must never silently restore defaults.
-Settings load(const fs::path& path) {
+Settings readStartup(const fs::path& path) {
     auto bytes=fs::file_size(path);
     require(bytes>0 && bytes<=maxBytes && bytes%2==0);
     std::ifstream in(path,std::ios::binary);
@@ -287,7 +294,7 @@ Settings load(const fs::path& path) {
     while (std::getline(lines,line)) {
         if (line==L"END") {
             if (legacy) require(s.values.emplace(L"temporary",L"").second);
-            require(lines.peek()==WEOF && validate(s).empty());
+            require(lines.peek()==WEOF && checkSettings(s,false).empty());
             return s;
         }
         if (line==L"[Host]") {
@@ -301,8 +308,12 @@ Settings load(const fs::path& path) {
     }
     throw std::runtime_error("Incomplete settings");
 }
-void save(const fs::path& path, const Settings& s, bool replace) {
-    require(validate(s).empty());
+Settings load(const fs::path& path) {
+    Settings s=readStartup(path);
+    require(locationIssue(s).empty());
+    return s;
+}
+static void writeSettings(const fs::path& path, const Settings& s, bool replace) {
     Text raw=L"\uFEFFMOP 2\n";
     auto write=[&](const Fields& fields) {
         for (auto& [key,value] : fields) raw+=key+L"="+value+L"\n";
@@ -325,6 +336,20 @@ void save(const fs::path& path, const Settings& s, bool replace) {
         DeleteFileW(tmp.c_str());
         throw std::runtime_error("Cannot save settings");
     }
+}
+
+void save(const fs::path& path, const Settings& s, bool replace) {
+    require(validate(s).empty());
+    writeSettings(path,s,replace);
+}
+
+// Only the protection bit may change while saved roots conflict.
+// Never serialize a pending edit or overwrite a different snapshot.
+void protectStartup(const fs::path& path, const Settings& expected) {
+    Settings current=readStartup(path);
+    require(current==expected);
+    current.values.at(L"dry")=L"1";
+    writeSettings(path,current,true);
 }
 
 // Called only after the user chooses a recovery action. Preserve the

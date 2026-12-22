@@ -102,7 +102,7 @@ Prohibited:
 
 Persistent SQLite updates, including database files needed for normal operation in Data Folder, are explicitly allowed. A corrupt or outdated database may be discarded and rebuilt by rescanning (user elects when to do so; do not automatically discard it).
 
-- Enable Dry Run on first launch. On later launches, restore the previous setting and clearly display the current mode.
+- Enable Dry Run on first launch. On later launches, restore the previous setting when the configured paths are safe. Keep the mode banner and switch visible during horizontal and vertical scrolling. Allow switching to Dry Run and correcting folders even if saved locations now overlap.
 - Before disabling Dry Run, warn that actual filesystem changes will be permitted and require confirmation.
 - Preserve review decisions and planned operations. Every operation approved during Dry Run requires fresh approval before actual execution. Confirming the mode change does not approve any operation.
 

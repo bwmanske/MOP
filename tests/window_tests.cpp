@@ -18,7 +18,15 @@ struct Child {
             for (HWND h=nullptr;(h=FindWindowExW(nullptr,h,cls,nullptr));) {
                 DWORD pid=0;
                 GetWindowThreadProcessId(h,&pid);
-                if (pid==pi.dwProcessId && IsWindowVisible(h)) return h;
+                if (pid!=pi.dwProcessId || !IsWindowVisible(h)) continue;
+                // ShowWindow can make the frame visible before WM_SIZE has
+                // built its controls. Synchronize with the child UI thread.
+                if (wcscmp(cls,L"MOP.Main")==0) {
+                    CHECK(WaitForInputIdle(pi.hProcess,4000)==0);
+                    SendMessageW(h,WM_NULL,0,0);
+                    if (!GetDlgItem(h,107) || !GetDlgItem(h,320)) continue;
+                } else if (!GetDlgItem(h,1001)) continue;
+                return h;
             }
             Sleep(20);
         }
@@ -36,7 +44,7 @@ struct Child {
     }
 };
 void click(HWND h,int id) {
-    CHECK(GetDlgItem(h,id));
+    if (!GetDlgItem(h,id)) throw std::runtime_error("Missing control "+std::to_string(id));
 
     DWORD_PTR result{};
     if (!SendMessageTimeoutW(GetDlgItem(h,id),BM_CLICK,0,0,SMTO_BLOCK,2500,&result)) {
@@ -47,8 +55,145 @@ void click(HWND h,int id) {
         throw std::runtime_error("Command timeout");
     }
 }
+Text controlText(HWND window,int id) {
+    wchar_t value[1024]{};
+    SendDlgItemMessageW(window,id,WM_GETTEXT,1024,LPARAM(value));
+    return value;
+}
+
+RECT controlBounds(HWND window,int id) {
+    RECT r{};
+    CHECK(GetWindowRect(GetDlgItem(window,id),&r));
+    MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);
+    return r;
+}
+
+void checkBanner(HWND h,bool dry) {
+    RECT area{};
+    GetClientRect(h,&area);
+    auto banner=controlBounds(h,320), action=controlBounds(h,304);
+    CHECK(banner.top==0 && banner.left==0 && banner.right==area.right);
+    CHECK(action.top>=0 && action.bottom<=banner.bottom && action.right<=area.right);
+    CHECK(controlText(h,320)==(dry?L"DRY RUN":L"LIVE MODE"));
+    CHECK(controlText(h,304)==(dry?L"Review live mode":L"Switch to Dry Run"));
+}
+
+void scrollBothWays(HWND h,bool dry) {
+    checkBanner(h,dry);
+    auto start=controlBounds(h,304);
+    auto body=controlBounds(h,201);
+    SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0);
+    SendMessageW(h,WM_HSCROLL,SB_RIGHT,0);
+    CHECK(GetScrollPos(h,SB_VERT)>0 && GetScrollPos(h,SB_HORZ)>0);
+    CHECK(controlBounds(h,201).top<body.top && controlBounds(h,201).left<body.left);
+    auto end=controlBounds(h,304);
+    CHECK(EqualRect(&start,&end));
+    checkBanner(h,dry);
+    SendMessageW(h,WM_VSCROLL,SB_TOP,0);
+    SendMessageW(h,WM_HSCROLL,SB_LEFT,0);
+    checkBanner(h,dry);
+}
+
+void testConflict(const fs::path& exe,const fs::path& target,const fs::path& alias) {
+    auto dir=exe.parent_path(), config=dir/L"MOP.settings";
+    auto output=target.parent_path()/L"Ready";
+    Settings s=defaults();
+    s.values.at(L"dry")=L"0";
+    s.values.at(L"data")=(dir/L"Data").wstring();
+    s.values.at(L"TV")=target.wstring();
+    s.values.at(L"Encode")=output.wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources[0].at(L"path")=(dir/L"Incoming").wstring();
+    save(config,s,false);
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        click(h,107);
+        SetWindowPos(h,nullptr,0,0,1000,700,SWP_NOMOVE|SWP_NOZORDER);
+        SendMessageW(h,WM_NULL,0,0);
+        scrollBothWays(h,false);
+        // Introduce the junction after launch without changing the config.
+        CHECK(MoveFileW(alias.c_str(),output.c_str()));
+        CHECK(!locationIssue(s).empty());
+        auto pending=(dir/L"Pending").wstring();
+        CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM(pending.c_str())));
+        SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0);
+        click(h,304);
+        checkBanner(h,true);
+        CHECK(controlText(h,500)==pending);
+        s.values.at(L"dry")=L"1";
+        CHECK(readStartup(config)==s);
+        bool rejected=false;
+        try { load(config); } catch (const std::exception&) { rejected=true; }
+        CHECK(rejected);
+        // Do not let the conflicting paths through the Live-mode gate.
+        PostMessageW(h,WM_COMMAND,304,0);
+        auto dialog=app.find(L"#32770");
+        CHECK(controlText(dialog,1001).find(L"overlaps")!=Text::npos);
+        PostMessageW(dialog,WM_COMMAND,IDNO,0);
+        for (int i=0;i<100 && IsWindow(dialog);++i) Sleep(20);
+        CHECK(!IsWindow(dialog));
+        checkBanner(h,true);
+        click(h,301);
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    {
+        Child reopened(exe);
+        auto h=reopened.find(L"MOP.Main");
+        SendMessageW(h,WM_NULL,0,0);
+        checkBanner(h,true);
+        CHECK(controlText(h,508)==output.wstring());
+        auto corrected=(dir/L"Corrected").wstring();
+        CHECK(SendDlgItemMessageW(h,508,WM_SETTEXT,0,LPARAM(corrected.c_str())));
+        click(h,300);
+        s.values.at(L"Encode")=corrected;
+        CHECK(load(config)==s);
+        PostMessageW(h,WM_CLOSE,0,0);
+        reopened.wait();
+    }
+    CHECK(MoveFileW(output.c_str(),alias.c_str()));
+    // A pre-existing conflict must open directly in editable Dry Run.
+    s.values.at(L"Encode")=output.wstring();
+    s.values.at(L"dry")=L"0";
+    save(config,s,true);
+    CHECK(MoveFileW(alias.c_str(),output.c_str()));
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        SendMessageW(h,WM_NULL,0,0);
+        checkBanner(h,true);
+        CHECK(readStartup(config).on(L"dry"));
+        CHECK(controlText(h,508)==output.wstring());
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    CHECK(MoveFileW(output.c_str(),alias.c_str()));
+    // External edits prevent persistence, never session protection.
+    save(config,s,true);
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        SendMessageW(h,WM_NULL,0,0);
+        checkBanner(h,false);
+        s.values.at(L"stable")=L"22";
+        save(config,s,true);
+        PostMessageW(h,WM_COMMAND,304,0);
+        auto dialog=app.find(L"#32770");
+        CHECK(controlText(dialog,1001).find(L"could not be saved")!=Text::npos);
+        checkBanner(h,true);
+        CHECK(load(config)==s);
+        PostMessageW(dialog,WM_COMMAND,IDNO,0);
+        for (int i=0;i<100 && IsWindow(dialog);++i) Sleep(20);
+        CHECK(!IsWindow(dialog));
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    fs::remove(config);
+}
+
 int wmain(int argc,wchar_t** argv) try {
-    CHECK(argc==2);
+    CHECK(argc==2 || argc==4);
     auto dir=fs::current_path()/(L"ui-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     CHECK(fs::create_directory(dir));
     auto exe=dir/L"MOP.exe";
@@ -56,6 +201,12 @@ int wmain(int argc,wchar_t** argv) try {
     fs::copy_file(argv[1],exe);
     for (auto key:{L"TMDB_API_KEY",L"TVDB_API_KEY",L"PLEX_URL",L"PLEX_TOKEN",L"OPENROUTER_API_KEY"})
         SetEnvironmentVariableW(key,nullptr);
+    if (argc==4) {
+        testConflict(exe,argv[2],argv[3]);
+        fs::remove(exe);
+        CHECK(fs::remove(dir));
+        return 0;
+    }
     Settings s=defaults();
     s.values.at(L"data")=dir.wstring()+L"\\Data";
     save(config,s,false);
@@ -88,9 +239,7 @@ int wmain(int argc,wchar_t** argv) try {
         click(h,306);
         SetWindowPos(h,nullptr,0,0,1000,700,SWP_NOMOVE|SWP_NOZORDER);
         SendMessageW(h,WM_NULL,0,0);
-        SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0);
-        CHECK(GetScrollPos(h,SB_VERT)>0);
-        SendMessageW(h,WM_VSCROLL,SB_TOP,0);
+        scrollBothWays(h,true);
         click(h,200);
         RECT resized{};
         CHECK(GetWindowRect(GetDlgItem(h,500),&resized));
