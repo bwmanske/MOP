@@ -7,6 +7,9 @@ Before working, read:
 - docs/DECISIONS.md
 - docs/OPEN_QUESTIONS.md
 - docs/DETAILED_DESIGN.md
+- docs/WORK_FLOWS.md
+
+Phase 1 remains on hold pending user review of the workflows and mockups and explicit authorization to begin coding.
 
 The user has authorized detailed design. Maintain the requirements, decision history, open questions and design in prose and diagrams. **No application code until the user explicitly authorizes implementation.** Do not create project scaffolding, executable schemas, build files, prototypes or test programs during design. Design choices remain proposals unless explicitly accepted.
 

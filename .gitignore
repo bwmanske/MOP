@@ -11,3 +11,13 @@
 !/docs/DECISIONS.md
 !/docs/OPEN_QUESTIONS.md
 !/docs/DETAILED_DESIGN.md
+!/docs/WORK_FLOWS.md
+!/docs/mockups/
+/docs/mockups/*
+!/docs/mockups/scan-summary.png
+!/docs/mockups/season-review.png
+!/docs/mockups/compare.png
+!/docs/mockups/encoding.png
+!/docs/mockups/quarantine.png
+!/docs/mockups/live-approval.png
+!/docs/mockups/settings.png

@@ -1,0 +1,160 @@
+# MOP — Workflows and screen mockups
+
+**Early review • Design only • Phase 1 on hold**
+
+A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
+
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. Screen layouts and control labels are proposals for review. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+
+| If you want to… | Start here |
+|---|---|
+| Check which directories MOP can use | [1. Settings](#screen-1-settings) |
+| Find new, missing or unidentified files | [2. Scan summary](#screen-2-scan-summary) |
+| Fill a missing episode from a shared file | [3. Season review](#screen-3-season-review) |
+| Decide which movie copy to keep | [4. Compare copies](#screen-4-compare-copies) |
+| See exactly what will change | [5. Live approval](#screen-5-live-approval) |
+| Watch a job or resolve a delay | [6. Encoding queue](#screen-6-encoding-queue) |
+| Find out why a source still exists | [7. Quarantine](#screen-7-quarantine) |
+
+**Three separate decisions.** Selecting a preferred copy records a decision. Approving a live operation permits a specific change. Verifying an output establishes whether the original can move to Quarantine. Permanent cleanup has its own conditions.
+
+## Screen 1. Settings
+
+On first launch, MOP opens in **Light** with **Dry Run** enabled. In **Settings → Locations**, select incoming media and vetted Plex directories separately. Set the four processing locations below them. Select **Appearance** to switch to Dark. The comparison example shows that theme.
+
+![Settings in Light mode with scan locations, safety checks and four processing destinations.](mockups/settings.png)
+
+**Before leaving this screen**
+
+1. Confirm the source and Plex folders refer to the intended storage, including mapped paths that may also appear as network shares.
+2. Check the temporary work directory is excluded. MOP may check for associated temporary files without cataloging their contents.
+3. Check the staging, output and quarantine locations. Keep them outside automatic source cleanup. If locations overlap, resolve the conflict before processing.
+4. Test the service connections. A present credential and a successful connection are separate results. Only status and last successful connection time should be visible.
+
+The picture uses short labels for readability. In the application you should be able to inspect the complete path before accepting it. Continuous monitoring and hardware acceleration start off. On later launches, check the mode banner because MOP remembers the last setting.
+
+## Screen 2. Scan summary
+
+Choose **Start scan**, then select a directory, drive or the entire collection. Basic inventory results appear before background visual analysis finishes. In this example the inventory is complete and comparison is 62% complete. The duplicate count and potential savings may still change.
+
+![Overview with inventory results, background comparison progress and a missing episode ready for review.](mockups/scan-summary.png)
+
+Choose **Review season** to open North Pier. Selecting **Compare copies** opens the movie workflow in screen 4. **Export CSV** saves the summary. Estimated savings are potential savings, not space already freed.
+
+### What happens to incoming downloads?
+
+| Observation | What MOP does |
+|---|---|
+| Associated temporary files still exist | Wait, even if the download has been unchanged for ten minutes. |
+| Only unrelated temporary files remain | After the configured stability interval, treat this download as complete. |
+| The temporary location cannot be checked | Defer cleanup. Continue other eligible work. |
+| A download moved to a different Source directory | Apply the stability interval there, then run the integrity checks. |
+| PAR verification failed but the video passes integrity checks | Show the evidence and ask for approval before processing the video. |
+
+In live mode, completed and stable downloads qualify for automatic removal of NZB, PAR and PAR2 files, including in the download root. A PAR failure alone does not exempt those files. The excluded temporary subtree remains protected. Dry Run previews cleanup only.
+
+### When a title is uncertain
+
+Open **Identify titles**. Check candidate posters, years, summaries and the reason for uncertainty. Search by title and year, enter a provider ID or defer the item. A manual confirmation becomes **User Verified**. For a series correction, inspect the affected episodes before extending it to them. A conflicting identification always requires review.
+
+## Screen 3. Season review
+
+The file contains three episodes. The two middle columns show what is on disk in the Plex library and what Plex Media Server recognizes. Episodes 01 and 03 are satisfactory in both. Only episode 02 needs an encode.
+
+![North Pier season review with two verified copies, one missing episode and an internal fade requiring review.](mockups/season-review.png)
+
+1. Select **Review boundaries**. The amber marker is an extra fade inside episode 02. Preview the scenes around each proposed cut. Keep the internal fade as part of the story.
+2. Confirm the illustrated interval from **10:18 to 20:42**. Keep half a second of black at each boundary where available, otherwise use the darkest frame. Exclude the shared intro and outro.
+3. Confirm the episode title and output. The example uses English audio with no required subtitles. Only the middle episode is queued.
+4. Save the selection or choose **Defer item**. You can submit this season independently of other review groups.
+
+| Checkpoint | Example |
+|---|---|
+| Incoming source | `S01e01e02e03-Arrival $ The Beacon $ Home.mkv` |
+| Staging directory | `TV Destination\North Pier (2020) S01 E03` |
+| Planned output | `Encode Destination\TV\North Pier (2020)\Season 01\S01e02-The Beacon.mp4` |
+
+The staging count is the full season count. The source remains one file until splitting produces the required output. If all episodes were already satisfactory, MOP would instead offer **Existing in Plex** quarantine with explicit deletion approval. If the disk and Plex records disagree, resolve the discrepancy before counting that episode as verified.
+
+### Naming prompt
+
+For a proposed name such as `Café Harbor (2021).mkv`, compare the original with `Cafe Harbor (2021).mkv`. Choose **Keep original**, **Use suggested spelling**, **Edit** or **Decide later**. If the unmarked spelling already exists, stop and resolve the collision. A filename decision leaves the embedded title unchanged. Each directory rename still requires individual approval.
+
+## Screen 4. Compare copies
+
+This separate example shows a **97% probable duplicate** in Dark mode. The confidence score concerns visual duplication. It does not measure which copy looks better.
+
+![Dark comparison screen with two illustrated lighthouse frames, technical details, linked positioning, audio switching and preferred copy controls.](mockups/compare.png)
+
+Use linked positioning to inspect corresponding scenes. Adjust the half-second offset, step a frame at a time and switch audio. Check actual picture detail and listen for commentary. If the scene order differs or the copies are different cuts, mark them distinct or defer the decision.
+
+| Choice | Result |
+|---|---|
+| **Prefer A** | Keep the Plex copy as the preferred version. Review the source disposition separately. |
+| **Prefer B** | Record the source as preferred and review its staging plan. Replacing the Plex file requires separate individual approval. |
+| **Review track options** | Compare compatible tracks from the same edition. Combining sources requires individual approval and synchronization verification. |
+| **Distinct editions** | Preserve the separate editions. Suppress repeat duplicate suggestions for this pair until either copy changes. |
+
+A movie with required forced English translations uses selectable subtitles in an MKV. No subtitle may be burned into the picture. For an approved combination, protect both contributing originals until the new output passes all checks.
+
+## Screen 5. Live approval
+
+Return to North Pier. **Review live mode** warns that enabling live operation permits filesystem changes, including approved automatic cleanup. Confirming the mode change leaves the earlier simulated actions awaiting fresh approval. The screen below shows the reviewer’s new live selections.
+
+![Live approval showing two selected actions, source and staging paths, output and a warning that earlier Dry Run approvals have expired.](mockups/live-approval.png)
+
+**Approve and run 2 actions** moves the shared file to TV Destination, then queues the selected episode. A transfer requiring a copy must verify the destination before removing the source. Network and cross-drive transfers require full-file SHA-256 verification. If staging fails, the dependent encode waits.
+
+- **Cancel** closes this submission. The banner still shows Live mode. Use **Switch to Dry Run** to restore media protection.
+- **Source changed** invalidates the affected approval. Inspect a new preview and approve it again.
+- **Individual review required** means a batch selection cannot bypass the decision. Directory renames, Plex replacements and combined sources are examples.
+- **Destination already contains the name** requires conflict review. Only quarantine entry permits an automatic unique suffix.
+
+## Screen 6. Encoding queue
+
+The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.
+
+![Live queue with separate pause controls and examples of encoding, waiting and verified states.](mockups/encoding.png)
+
+| Situation | Available action and consequence |
+|---|---|
+| You need the computer for another task | **Pause queue** lets running jobs finish. **Pause this job** pauses active work immediately. |
+| A job is waiting for space | **View storage** shows the destination and reserve. The default reserve is 10 GB. Eligible work continues and the blocked job resumes when enough space returns. |
+| The program restarts | Pending jobs persist. A paused queue stays paused. Recheck approvals, inputs and mode before resuming a running queue. |
+| Output verification fails | Keep or restore the input in staging, flag the problem and continue unaffected jobs. Only positively identified, non-resumable MOP temporary files with intact originals qualify for automatic removal. |
+| The output passes | Verify playability, expected duration, resolution, tracks, metadata and errors. Use **Open folder** to inspect the output awaiting Plex transfer. |
+
+**The handoff is deliberate.** MOP holds verified outputs in Encode Destination. Final placement into Plex is a separate step. A successful encode alone cannot trigger permanent removal of its source.
+
+## Screen 7. Quarantine
+
+North Pier has now been encoded. The original is protected under **TV → Encoded Originals → Source A**. The new episode is visible at its final location on disk, but Plex has not yet confirmed that version.
+
+![Quarantine showing why episode 02 still protects the original even though episodes 01 and 03 are verified.](mockups/quarantine.png)
+
+Choose **View evidence** to see which check is outstanding. **Check Plex records** reconciles the available information. A library refresh alone cannot establish that the new version arrived. When every required output is verified on disk and recognized in Plex, the eligible encoded original can be removed automatically in live mode.
+
+### Other quarantine reasons
+
+For duplicates, unplayable media and items already in Plex, use a different review path. These items do not expire.
+
+1. Filter by reason, date, source, title or season. Select one file or a batch.
+2. **Restore** offers the original location or an alternative. A filename conflict pauses that item. Offline storage defers it. Other restorations can continue.
+3. **Delete permanently** shows the file count and total recoverable space for explicit confirmation. Cancel leaves the selected items intact.
+4. After confirmed removal, MOP removes the quarantine record. A separate activity entry remains until the 30-day log purge. The purge never removes media.
+
+## Review checklist
+
+Please mark each item **Keep**, **Change** or **Discuss**. The questions concern the proposed screens. Previously approved safety rules still apply.
+
+| Screen | Question |
+|---|---|
+| Settings | Are the input, staging, output and quarantine locations easy to distinguish? |
+| Scan summary | What would you want to open first after a large scan? |
+| Season review | Can you see which episodes will be skipped and why the split needs attention? |
+| Compare | Are linked playback, offset, audio and preferred-copy controls arranged in the order you would use them? |
+| Live approval | Can you tell which files will move, which will be created and which actions still need approval? |
+| Encoding | Is the difference between pausing one job and pausing the queue clear? |
+| Quarantine | Can you identify the missing evidence without opening another screen? |
+
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 remains on hold pending review and explicit authorization to begin coding.
