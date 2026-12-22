@@ -19,7 +19,11 @@ Manage large Windows-based Plex collections of movies, TV episodes and season pa
 
 - Prefer a dedicated volume for project work and isolated testing when available. Preserve the configured Data Folder and media paths.
 
-- Native Windows desktop application; C++17, CMake, GDI+ or comparable native Windows GUI technology.
+- Use the display name **MOP — Media Organizer for Plex** and executable name `MOP.exe`. The minimum platform is 64-bit Windows 11.
+- Use Visual Studio with MSVC, C++17, CMake and GDI+ or comparable native Windows GUI technology.
+- Allow only one active application instance per database. Initially, users install updates manually.
+- Use HandBrakeCLI, FFmpeg and FFprobe as external utilities. Evaluate libVLC for embedded previews and synchronized comparison before adopting it.
+- License MOP under GPL-3.0-only. Develop changes on feature branches and reserve `main` for stable milestones.
 - No browser-based interface, even if native presentation is less polished.
 - Prefer one portable executable without an installer. Embed all application resources wherever practical.
 - Store startup configuration alongside the executable. If that directory is read-only, use `%APPDATA%\MediaOrganizer` for startup configuration. Normal operation must not require administrator privileges.
@@ -247,6 +251,12 @@ For movies in Source Drives:
 
 ## 8. Naming and organization
 
+### Moving approved media into staging
+
+- Move approved source media to Movie Destination or TV Destination, as appropriate. Preserve its original source drive identity and path through staging and quarantine.
+- Apply the transfer safeguards in section 12. For a move requiring a copy, remove the source only after successful destination verification. If verification fails, preserve the source. Dry Run previews the move without changing any files.
+- Approval to stage a file does not authorize replacing an existing Plex file.
+
 ### Windows names
 
 Preserve diacritics by default. When a name contains letters with diacritical marks, ask the user whether to substitute equivalent unmarked letters. Show the proposed spelling before applying it. Resolve resulting conflicts under section 2. Directory changes still require individual approval.
@@ -425,7 +435,8 @@ When non-English audio must be selected:
 - Separate movies and TV under `Quarantine Destination\Movie` and `Quarantine Destination\TV`. Within each, group files by reason, including `Duplicates`, `Unplayable`, `Existing in Plex` and `Encoded Originals`.
 - When multiple reasons apply, store the file under its primary reason and record all applicable reasons in SQLite.
 - If the media type cannot be determined, use `Quarantine Destination\Unidentified`.
-- Preserve the series and season directory structure beneath the reason directory for TV episodes.
+- Include the original source drive identifier in the quarantine directory structure, even when the file passed through staging. Keep the full original path and the location immediately before quarantine separately for recovery.
+- Preserve the series and season directory structure beneath the source identifier for TV episodes.
 - If a filename collides when moving a file into Quarantine, automatically append a unique suffix without overwriting any file. Preserve the original filename in SQLite for restoration. Restoration conflicts still require user review.
 
 ### Originals after verified processing
@@ -434,8 +445,8 @@ When non-English audio must be selected:
 
 | Original location | Encoded output pending Plex transfer | Original after verification |
 |---|---|---|
-| TV Destination | `Encode Destination\TV` | `Quarantine Destination\TV\Encoded Originals` |
-| Movie Destination | `Encode Destination\Movie` | `Quarantine Destination\Movie\Encoded Originals` |
+| TV Destination | `Encode Destination\TV` | `Quarantine Destination\TV\Encoded Originals\<SourceID>` |
+| Movie Destination | `Encode Destination\Movie` | `Quarantine Destination\Movie\Encoded Originals\<SourceID>` |
 
 - After transfer, automatically remove the quarantined original without further approval only when every required replacement is verified both on disk in its final Plex location and in Plex Media Server records. Retain the original while either check is incomplete. This cleanup rule applies only to originals quarantined after verified processing, including remuxes and files that bypass encoding. It never runs in Dry Run.
 
@@ -463,6 +474,7 @@ When non-English audio must be selected:
 ## 12. Human review and safe processing
 
 - Revalidate previously approved operations against the current filesystem before executing them. Do not execute an operation that fails revalidation.
+- If a file changes after approval, invalidate the affected approval and return the operation for review. Revalidate again before retrying or resuming after interruption.
 
 - Present evidence and proposed changes, including questionable titles, comparisons, upgrades, duplicates, missing media and quarantine reasons.
 - Group TV episodes by series and season. Group movies by title, showing all available copies and clearly distinguishing editions.
@@ -476,6 +488,8 @@ When non-English audio must be selected:
 - Keep proposed and executed operations distinct; verify results before declaring media operations completed.
 
 ### Storage and transfer integrity
+
+- Outside Dry Run, automatically remove an incomplete encode or partial transfer only when safe resumption is impossible, all original inputs are confirmed intact and the temporary file is positively identified as belonging to MOP. Preserve uncertain files for review. Never infer ownership from an extension alone.
 
 - Before starting an operation that consumes storage, check that the destination can accommodate it while maintaining its configured free-space reserve. If space is insufficient, warn the user, suspend the affected operation and continue unrelated work.
 - Automatically resume an operation suspended for low space when there is enough room to complete it while maintaining the reserve, subject to the usual revalidation and Dry Run rules.

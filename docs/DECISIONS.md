@@ -84,6 +84,10 @@ Baseline: 2026-12-20. This log records the requirements discussion, not a techni
 
 ### Configuration and portability
 
+MOP — Media Organizer for Plex (`MOP.exe`) targets 64-bit Windows 11 with Visual Studio, MSVC, C++17 and CMake. Allow one active instance per database. Updates are manual initially. Use HandBrakeCLI, FFmpeg and FFprobe. Evaluate libVLC for embedded previews and synchronized comparison. The playback engine choice remains subject to evaluation.
+
+Use GPL version 3 only and develop features on branches. Reserve `main` for stable milestones.
+
 Store startup configuration alongside the executable, falling back to `%APPDATA%\MediaOrganizer` if the executable directory is read-only. Default the configurable Data Folder to `%APPDATA%\MediaOrganizer`. The default backup location therefore resolves to `%APPDATA%\MediaOrganizer\Backups` unless the user changes either setting.
 
 Embed application resources wherever practical. Keep external utilities such as HandBrakeCLI separately installed, detect them automatically on first launch and allow path configuration in Settings. Report missing dependencies while keeping unrelated functionality available. Normal operation requires no administrator privileges.
@@ -108,11 +112,15 @@ Default to a 10 GB free-space reserve per destination, configurable individually
 
 ### Approval policy
 
+Move approved source files into staging with transfer verification. If an approved file changes before execution, invalidate the affected approval and return it for review. Automatically remove non-resumable partial transfers and incomplete encodes only in live mode when the originals are intact and MOP ownership of the temporary file is confirmed.
+
 - Require individual approval for directory renames, existing Plex file replacements, combining media sources and uncertain media identifications.
 - Permit batch approval for standard file renames, quarantine of confirmed or high-confidence duplicates or unplayable media, encoding jobs and quarantine restoration. Probable and possible duplicates require individual review.
 - Permit batch permanent deletion with explicit confirmation. Preserve the previously approved automatic cleanup exceptions and all Dry Run protections.
 
 ### Quarantine organization and history
+
+Include the original source drive identifier in the directory structure. Preserve this identity through staging so it remains available during recovery.
 
 Separate Movie and TV, then group by reason, including Duplicates, Unplayable, Existing in Plex and Encoded Originals. Preserve TV series and season folders under each reason. Automatically suffix colliding filenames on entry and preserve original filenames in SQLite. After confirmed removal, delete the quarantine file record and keep the date, filename, action and reason in a separate activity log.
 

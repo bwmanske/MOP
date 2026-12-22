@@ -8,5 +8,9 @@ The three cleanup questions from the requirements review are resolved in section
 ## Acceptance criteria
 - Set a minimum acceptable LAN scanning speed after baseline measurements are available.
 
+## Validation before adoption or distribution
+- Evaluate libVLC for embedded previews and synchronized comparisons before selecting the playback engine.
+- Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
+
 ## Development status
 - Detailed design is authorized. See DETAILED_DESIGN.md for the proposed design and validation items. Application code remains deferred until separately authorized.

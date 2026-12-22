@@ -14,6 +14,8 @@ Ask focused questions as needed. Record new user requirements and accepted decis
 
 ## Technology preferences
 
+MOP — Media Organizer for Plex targets Windows 11 x64. Use Visual Studio with MSVC and CMake. Use HandBrakeCLI, FFmpeg and FFprobe as external utilities. Evaluate libVLC before choosing the embedded playback engine.
+
 Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable single executable and embedded resources where practical, no browser UI. Integrate the user's existing HandBrake/HandBrakeCLI presets, metadata providers TMDB/TheTVDB and optional OpenRouter. See requirements for precise naming, audio and subtitle rules.
 
 ## Safety and data handling
@@ -29,6 +31,8 @@ Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable si
 - If implementation is authorized later, confirm scope, use incremental changes and tests, and verify destructive-operation safeguards before production use.
 
 ## Documentation and local workflow
+
+Use feature branches for changes and reserve main for stable milestones. The project license is GPL-3.0-only. Review third-party redistribution terms before distributing any dependencies.
 
 This is the public MOP repository. Track reviewed project documentation here. Keep private notes, machine-specific configuration, credentials, personal library details and local paths outside the public history. Review new files and ignore rules before publication.
 

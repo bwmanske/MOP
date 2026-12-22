@@ -46,9 +46,11 @@ Each background task returns its inventory revision with its results. Ignore sta
 
 Check the identity, permissions and capacity of a selected volume before work. If a drive letter points to an unexpected volume, suspend affected tasks. If the workspace is unavailable, offer an isolated alternate workspace. Never silently redirect pending transfers. Keep test roots, data and output paths outside cleanup scopes. Flag overlapping roles before scheduling. A nested Plex or staging path must not inherit raw-source cleanup.
 
-At launch, load settings, establish a single writable session per inventory, verify database integrity, detect tools and check presence of credential variables. Restore Dry Run and queue state before scheduling anything. Reconcile interrupted operations before resuming jobs. Consolidate missed scans by root. A missing tool disables only its dependent functions. A failed integrity check stops inventory writes pending user-approved restore or rebuild.
+At launch, load settings and identify the selected database. Allow only one active application instance per database, including when different paths resolve to it. A second launch for the same database should direct the user to the active session. Verify database integrity, detect tools and check the presence of credential variables. Restore Dry Run and queue state before scheduling anything. Reconcile interrupted operations before resuming jobs. Consolidate missed scans by root. A missing tool disables only its dependent functions. A failed integrity check stops inventory writes pending user-approved restore or rebuild.
 
-**Proposed dependencies.** Native C++17, CMake, Win32 common controls and GDI+ for the desktop. SQLite for local inventory. Keep HandBrakeCLI external and select the user's preset definitions. Evaluate FFprobe for stream inspection and FFmpeg for decoding, remuxing and metadata operations. Keep optional binaries separately configurable. Validate each required function against the installed versions before relying on it. These tools have not been installed or tested as part of this design.
+**Platform and releases.** MOP — Media Organizer for Plex runs as `MOP.exe` on Windows 11 x64. Use Visual Studio, MSVC, C++17 and CMake with native Windows controls, GDI+ and SQLite. Updates are manual initially. Develop on feature branches and promote stable milestones to `main`. MOP uses [GPL-3.0-only](../LICENSE). Review the licenses of the actual dependency builds before distribution.
+
+**External tools.** Use HandBrakeCLI with user presets, FFprobe for stream inspection and FFmpeg for decoding, remuxing and metadata operations. Keep executable paths configurable. Validate required functions against installed versions before relying on them. Evaluate libVLC for embedded previews and synchronized playback, including offset adjustment, frame stepping and audio switching. Final playback engine selection follows that evaluation.
 
 ## 3. Desktop interaction
 
@@ -129,7 +131,7 @@ Every proposal carries the original path, current revision, desired destination,
 | Switch to live mode | Confirm the change, revalidate the selected plan and request fresh execution approval for simulated approvals. |
 | Individual decisions | Require separate approval for directory renames, replacements, source combinations, uncertain identifications and probable or possible duplicates. |
 | Batch decisions | Admit standard renames, approved quarantine candidates, restores and encodes. Show count and expected space for reviewed permanent deletions. |
-| Changed input or target | Hold affected actions for a new preview. Do not reuse approval for changed consequences. |
+| Changed input or target | Invalidate affected approvals and return changed actions for review. Require fresh approval before execution. |
 | Explicit automatic cleanup | Test the exact category and all prerequisites again immediately before deletion. Exclusions, protected roots and Dry Run override cleanup. |
 
 **Proposed mode transition.** When switching into Dry Run while a write is active, stop dispatching new writes and show the outstanding work. Offer to wait or safely interrupt. Show Dry Run as active only when media writes have stopped. Recheck mode before each new operation, retry and cleanup.
@@ -137,6 +139,10 @@ Every proposal carries the original path, current revision, desired destination,
 **File transfer lifecycle.** Record intent first. Validate identity, complete target path and permissions, then reserve capacity accounting for concurrent jobs and the configured reserve (10 GB by default). Write to a unique temporary destination. Never overwrite an unrelated file. Recheck the input revision before accepting a result. Compare full-file SHA-256 on network and cross-physical-drive transfers. Verify interrupted same-drive copies as well. Publish only verified outputs, confirm their final locations and only then retire the source of an approved move. A same-volume rename requires identity and destination checks.
 
 **Recovery.** Reconcile attempts with disk state after restart. A partial copy is never a completed output. Resume only if the original is unchanged and the partial copy belongs to this attempt. A checksum mismatch restarts from the beginning within the shared three-retry limit. Preserve the source and seek intervention after exhaustion. If a verified destination and source both remain after interruption, reconcile the recorded action before any source removal. If uncertain, stop that item for review. Retry offline drives every five minutes by default. Resume low-space work only after the reserve is satisfied.
+
+**Staging moves.** On approval, move source media to TV Destination or Movie Destination using the transfer lifecycle above. Record the source drive identifier and original path before starting. Preserve that identity when the current path changes. For same-volume moves verify the rename. For moves requiring a copy verify the destination before removing the source. Reconcile an interrupted move before submitting the staged file for processing.
+
+**Temporary file cleanup.** Outside Dry Run, automatically remove a partial transfer or incomplete encode only if it cannot safely resume, the producing job has stopped, every original is intact and the job record positively identifies the temporary file. Recheck file identity immediately before deletion and log the result. A matching filename alone is insufficient. If ownership or source integrity is uncertain, retain the file for review.
 
 ## 7. Encoding, track selection and delivery
 
@@ -161,6 +167,8 @@ Target H.264 Level 4.1 and reduce 4K to 1080p. Check the actual preset and effec
 **Delivery.** Validate playability, expected edited duration, resolution, selected streams, embedded fields and encoder results. Hold verified outputs under Encode Destination in TV or Movie. Final transfer remains separate. No automatic delivery to Plex is proposed. If verification fails, preserve or restore the staging source and continue unaffected jobs.
 
 ## 8. Quarantine and deletion decisions
+
+For identified media, use `<Type>\<Reason>\<SourceID>` below the quarantine root, followed by the series and season for TV. Use `Unidentified\<SourceID>` for unknown media types. The source identifier refers to the original drive or share even after staging. Use a stable local label that does not expose a server address. Keep the original source path and pre-quarantine path distinct. Failed processing returns the input to its staging location.
 
 | Evidence | Outcome |
 |---|---|
@@ -205,6 +213,8 @@ No application tests have been run. Use isolated synthetic media, known expected
 | Quarantine | Exercise every row in §8 plus stale Plex entries, unresolved moves, ambiguous replacements, manual and external removals, protected sidecars and conflicting restores. No premature deletion. |
 | Network and outages | Interrupt transfers at different stages, corrupt a partial file and disconnect a share. Check full-file verification, retry limits and preservation of sources. Simulate service rate limits and budget exhaustion. |
 | Database and restart | Simulate corruption and interrupted jobs. Check backup rotation, explicit restoration, imports, protected choices, pending approvals and recovery of prior queue state. |
+| Instance and approval checks | Open the same database through two paths. Verify only one instance runs. Change an approved input and verify execution stops for fresh review. |
+| Staging and cleanup | Test same-volume and cross-drive staging, matching filenames from different sources, interrupted moves and partial encodes. Preserve unowned files, resumable work and partials with missing or changed originals. Verify zero cleanup in Dry Run. |
 | Capacity | Simulate a large inventory. Record first-pass and incremental LAN throughput, UI response, storage consumption and network use. Set the minimum LAN speed after measurement. |
 
 The formal report should identify test data, versions, settings, expected and observed results, failures, corrective actions and retest evidence. Document and resolve every failed acceptance test before production deployment. Require explicit authorization for production access after successful testing. All destructive-operation safeguards must pass before production changes.
