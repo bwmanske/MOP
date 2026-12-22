@@ -1,0 +1,35 @@
+# Agent guidance — MediaOrganizer
+
+## Current phase: detailed design only
+
+Before working, read:
+- docs/REQUIREMENTS.md
+- docs/DECISIONS.md
+- docs/OPEN_QUESTIONS.md
+- docs/DETAILED_DESIGN.md
+
+The user has authorized detailed design. Maintain the requirements, decision history, open questions and design in prose and diagrams. **No application code until the user explicitly authorizes implementation.** Do not create project scaffolding, executable schemas, build files, prototypes or test programs during design. Design choices remain proposals unless explicitly accepted.
+
+Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
+
+## Technology preferences
+
+Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable single executable and embedded resources where practical, no browser UI. Integrate the user's existing HandBrake/HandBrakeCLI presets, metadata providers TMDB/TheTVDB and optional OpenRouter. See requirements for precise naming, audio and subtitle rules.
+
+## Safety and data handling
+
+- During design, do not access actual media shares or scan the user's library. Use a separate workspace for isolated synthetic tests when authorized. Keep configured production paths intact. Future production access requires successful testing and explicit authorization.
+- Do not change production Plex, source, staging or quarantine paths without explicit authorization and the application's approval requirements.
+- Dry Run must allow persistent SQLite writes, identification caches and review decisions while prohibiting modifications to media files/directories, including copying, moving, renaming, deletion, quarantine moves and output encodes. Keep simulated/planned actions distinct from completed actions.
+- Require manual confirmation for directory renames and human review for consequential decisions. Use conservative duplicate detection. Do not automatically remove media based on an uncertain match or LLM suggestion.
+- Respect SMB/NTFS path constraints; don't infer deletion from inaccessible/offline shares. Never silently overwrite or truncate a path.
+- Preserve human-reviewed title corrections across scans. Do not automatically delete or reset the database. User may decide to rebuild it.
+- Remove a quarantine file record only on confirmed removal. Retain the separate activity entry under the approved 30-day log policy.
+- Never place real API keys in source, examples, docs, logs or Git commits. Do not transmit full media contents or sensitive paths to an external service without approval.
+- If implementation is authorized later, confirm scope, use incremental changes and tests, and verify destructive-operation safeguards before production use.
+
+## Documentation and local workflow
+
+This is the public MOP repository. Track reviewed project documentation here. Keep private notes, machine-specific configuration, credentials, personal library details and local paths outside the public history. Review new files and ignore rules before publication.
+
+Keep this file at repository root; maintain requirements and decision history in docs/. Review relevant project changes before modifying documents. Do not commit changes, install software or access real media simply because this file lists desired dependencies. Ask the user when decisions or authorization are missing.

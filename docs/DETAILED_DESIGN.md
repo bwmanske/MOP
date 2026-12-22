@@ -1,0 +1,213 @@
+# MediaOrganizer | Detailed design for review
+
+**Phase**  Design authorized. Implementation, application testing and production access remain outside this phase.
+
+The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
+
+## 1. Operating model
+
+A native Windows desktop session manages one inventory. A reviewer can work on a season while inventory scans, visual comparisons and approved encodes continue. An identification describes content. A file describes a physical copy. An approval covers a particular proposed action on a particular revision of a file. None of these substitutes for another.
+
+| Stage | Durable result | What allows progress |
+|---|---|---|
+| Discover | Observations by location and scan coverage | Reachable path, exclusions checked, stable file |
+| Identify | Candidate titles, evidence and decisions | Accepted identification or review |
+| Compare | Edition, quality and duplicate evidence per copy | Conflicts resolved and keeper selected where needed |
+| Plan | Exact paths, tracks, intervals and expected effects | Naming questions answered and required approvals recorded |
+| Execute | Per-item progress and verified outputs | Current approval, live mode and successful preflight |
+| Retain | Protected originals and links to required outputs | All required outputs verified before moving originals |
+| Reconcile | Evidence of the specific outputs on disk and in Plex | Cleanup eligibility checked again before removal |
+
+### Component responsibilities
+
+| Component | Owns | Boundary |
+|---|---|---|
+| Native shell | Navigation, settings, selection, comparisons and approval prompts | Displays saved state. Sends user intent without manipulating media. |
+| Coordinator | Scheduling, pause, cancellation, resource reservations and restart | Admits work only when dependencies and the current mode allow it. |
+| Inventory | Directory coverage, file identity, stability, scan history and change detection | Observations never initiate deletion directly. |
+| Identification and comparison | Provider candidates, quality evidence, track selection and timeline analysis | Produces reviewable recommendations. |
+| Plan and review | Before-and-after changes, affected files, conflicts and approvals | Invalidates affected approvals if material facts change. |
+| Media operations | Filesystem changes, transfer verification, metadata, queue and recovery | Sole authority for local media writes and output-producing tools. |
+| Service connections | Metadata requests, Plex inventory and refresh, OpenRouter limits | No provider can approve a file operation. |
+| Data services | SQLite transactions, exports, backups, settings and logs | Keep application data separate from reviewed media. |
+
+Each background task returns its inventory revision with its results. Ignore stale results if a file changed or a reviewer intervened. The UI reads small pages of summaries. Loading a poster, moving a network file or decoding a comparison never blocks navigation.
+
+## 2. Locations, installation and startup
+
+| Purpose | Proposed location or rule |
+|---|---|
+| Authoritative project documents | The docs directory in the MOP repository. |
+| Preferred project area | A dedicated volume for design snapshots, future work products and isolated testing when suitable. |
+| Future test case | A unique run directory on the dedicated test volume with independent Source, PlexFixture, Staging, Encode, Quarantine, Data and Reports folders. No real drive lists, credentials, Plex server or paid services in a synthetic run. |
+| Normal data | %APPDATA%\\MediaOrganizer by default. Backups under Backups unless overridden. |
+| Startup settings | Beside the executable when writable. Otherwise use the approved per-user fallback. Keep settings outside SQLite. |
+| Media destinations | Use explicitly configured roots. Never infer a Source or Plex root from the location of the workspace. |
+
+Check the identity, permissions and capacity of a selected volume before work. If a drive letter points to an unexpected volume, suspend affected tasks. If the workspace is unavailable, offer an isolated alternate workspace. Never silently redirect pending transfers. Keep test roots, data and output paths outside cleanup scopes. Flag overlapping roles before scheduling. A nested Plex or staging path must not inherit raw-source cleanup.
+
+At launch, load settings, establish a single writable session per inventory, verify database integrity, detect tools and check presence of credential variables. Restore Dry Run and queue state before scheduling anything. Reconcile interrupted operations before resuming jobs. Consolidate missed scans by root. A missing tool disables only its dependent functions. A failed integrity check stops inventory writes pending user-approved restore or rebuild.
+
+**Proposed dependencies.** Native C++17, CMake, Win32 common controls and GDI+ for the desktop. SQLite for local inventory. Keep HandBrakeCLI external and select the user's preset definitions. Evaluate FFprobe for stream inspection and FFmpeg for decoding, remuxing and metadata operations. Keep optional binaries separately configurable. Validate each required function against the installed versions before relying on it. These tools have not been installed or tested as part of this design.
+
+## 3. Desktop interaction
+
+A persistent header shows mode, current scope, offline locations and active work. The left navigation selects a workspace. The center lists grouped items. A details pane shows evidence and proposed changes for the current selection. The footer displays progress, speed, remaining work and pause controls. Support keyboard navigation and scalable text. Keep names selectable and expose full paths even when display space is limited.
+
+| Workspace | Main interaction |
+|---|---|
+| Overview | Start a scan, inspect blocked jobs and open review categories from the latest summary. |
+| Library | Switch between movies, series, seasons and physical copies. Show inventory and Plex status independently. |
+| Review | Filter pending, deferred, unidentified, naming and integrity items. Show required individual decisions before submission. |
+| Compare | Link or separate playback positions, adjust offset, step frames, switch audio, inspect differences and choose a copy. |
+| Encoding | Show pending, active, paused, waiting, failed and verified items. Distinguish pause queue from pause current job. |
+| Quarantine | Filter by reason and origin, preview restoration conflicts and confirm count and storage before deletion. |
+| Activity | Separate actual actions from simulations. Offer CSV export and the approved cleanup controls. |
+| Settings | Locations, appearance, scanning, limits, playback, encoding, services, recovery and startup. |
+
+**Light and Dark.** First launch uses Light. Save theme selection in application settings. Apply changes immediately across windows, comparison panes, tables, prompts and progress indicators without resetting selections. Proposed Light colors use white surfaces, #172033 text and #1556A0 accents. Dark uses #18202B surfaces, #F1F5FA text and #9CCBFF accents. Pair warnings and mode changes with icons and words. Honor Windows high-contrast settings. Keep video and artwork colors unchanged. Check focus visibility, disabled controls and selected rows in both themes.
+
+### Review of diacritics
+
+1. Preserve the spelling read from disk. For proposed names, detect both composed letters and letters followed by combining marks. Use Unicode normalization on a comparison copy only. Never normalize the path used to open the original.
+2. For a proposed filename or folder containing diacritics, show the original and suggested spelling side by side. For example, “Amélie (2001).mkv” and “Amelie (2001).mkv”. Highlight changed letters. Offer **Keep original**, **Use suggested spelling**, **Edit** and **Decide later**. Keep original is the safe selection. No response leaves the affected proposal pending.
+3. Suggest only unambiguous base letters. If a character has no straightforward equivalent, preserve it for manual editing. Do not transliterate entire scripts. Do not change a provider title, embedded title or original-name history because of a path decision.
+4. Recheck the entire planned batch for collisions, including case-insensitive destinations. If “Amelie (2001).mkv” exists, block that target and show both copies. Revalidate path length, reserved names and downstream tool limits after edits.
+5. Save the decision against this proposed name and file revision. Reuse it when reopening the same review. Do not generalize it to unrelated titles. Folder changes still require individual approval. Dry Run can save a spelling choice without executing a rename.
+
+## 4. Inventory and persistence
+
+Use a serialized writer and short read transactions on a local database. Keep long-running network and decoding work outside transactions. Use a local write-ahead log only where supported. If a selected data path cannot safely host the live database, explain the problem and let the user choose a suitable local path. Backup destinations are separate from the live database.
+
+### Logical records
+
+| Record | Identity and relationships | Information retained |
+|---|---|---|
+| Root and scan | Root identity, scan ID, covered subtree | Role, volume/share identity, schedule, exclusions, checkpoints, errors and completed coverage |
+| File and revision | Stable inventory ID, successive observed revisions | Exact path, previous paths, size, timestamps, availability, analysis status and verified hashes |
+| Content and edition | Movie or series identity, season, episode, edition | English name, years, provider IDs, ordering, special cases and confirmed language exceptions |
+| File contents | Revision linked to one or more content units | Sequence, split boundaries, keeper status and skipped-episode evidence |
+| Tracks and analysis | Revision plus track or analysis type | Stream attributes, selected language and role, integrity evidence, visual comparisons and analysis version |
+| Candidate and review | File or pair, scope, evidence revision | Confidence, reasons, rejection, override, deferral and spelling choice |
+| Plan, item and approval | Batch, action, input revisions, target and dependencies | Mode, proposed effects, decision scope, revalidation and approval state |
+| Job, attempt and output | Plan item linked to inputs and required outputs | Status, offsets, preset, retries, completion evidence and Plex confirmation |
+| Quarantine entry | Original file and expected replacement set | Original/current paths, all reasons, primary reason, retention class and restore state |
+| Service and activity | Request identity or event ID | Redacted cache, retry eligibility, budget period, actions, failures and simulation status |
+
+Keep physical files separate even when identical. A combined output can have several input links while its embedded history lists only the video source filename. One input can require several outputs. Index current locations by root and path, reviews by status and grouping, and pending work by eligibility. Preserve searchable path history for active files independently of activity retention.
+
+Checkpoint successful subtrees. A disconnected, unreadable or excluded subtree cannot prove absence. Resolve possible moves before removing confirmed missing records. Treat a replacement at an old path as a new file when its content differs. Reuse manual identity for certain copies and refer ambiguous changes to review. Never let an older automated result overwrite a user decision.
+
+Check integrity at startup. Use consistent database snapshots for daily changed-data backups. Verify a new snapshot before rotating the seven automatic copies. Keep manual backups outside rotation. On corruption, offer recovery from a verified copy or a user-approved rebuild. Preserve settings. After rebuild, offer import of corrections and review conflicts. Reconcile any restored queue with current files before execution.
+
+## 5. Identification and comparison
+
+**Scan sequence.** Prefer basic inventory to expensive analysis. Resolve overlapping mapped and UNC locations, apply exclusions, record reachability and check the stability interval. The default is ten minutes unchanged. An active download remains ineligible even when an individual file looks stable. Reuse results only for unchanged inputs and applicable analysis settings. Schedule visual work separately with its own pause control.
+
+**Title matching.** Retain the raw filename. Extract candidate series, year, episode tokens, alternate titles and edition text without discarding the original evidence. Query cached and then available providers. Prefer TMDB for movies and TheTVDB aired order for television. Conflicting evidence always triggers review. A supplied provider ID is an explicit correction. Never suggest previously rejected candidates for the same unchanged file unless the reviewer requests reconsideration.
+
+Use measured outcomes from labeled examples to calibrate confidence. Inputs include agreement on title, year, numbering, episode duration and alternate titles. Keep missing evidence distinct from contradicting evidence. A filename similarity score alone is insufficient to establish calibrated confidence.
+
+| Decision | Default bands | Exceptions |
+|---|---|---|
+| Title | At least 95% accept, 80% to below 95% recommend, 50% to below 80% offer candidates, below 50% Unidentified | Manual verification is authoritative. Conflicts override automatic acceptance. |
+| Visual comparison | At least 99% eligible for batch quarantine review, 95% to below 99% probable, 85% to below 95% possible, below 85% insufficient | Probable and possible require individual review. No comparison authorizes automatic removal. |
+
+**Visual evidence.** Compare exact full-file SHA-256 values when available. For nonidentical files, retrieve candidates using content identity, duration range and shared visual samples across the timeline. Include a visual retrieval path independent of title so mislabeled copies can still match. Compare aligned scene sequences at several positions, discount shared logos, black frames and recurring intros, then examine gaps and order changes. Surface coverage, unmatched intervals and edition clues alongside matched examples. A shared intro without supporting body footage cannot establish a duplicate. Protect reviewed distinct pairs until a revision changes.
+
+**Quality.** Rank only comparable editions. Explain differences in picture detail, compression, noise, genuine resolution, audio and required subtitles. Flag possible upscales. A higher-quality recommendation does not replace the existing file. For combining sources, require explicit approval, compatible scene order and final synchronization checks. A confident constant audio offset can be corrected. Drift suspends work, missing scenes reject the combination and failure offers the best single source.
+
+**Service limits.** Check credential presence without logging values. Cache successful lookups without secrets. Retry transient failures up to three times with increasing waits and provider instructions, then leave unresolved work pending. Suspend an affected connection on authentication failure. Optional OpenRouter starts disabled, requires model selection and receives only a filename and relevant identification facts. Reserve estimated cost against the remaining monthly allowance before concurrent submissions. Defer requests if the cost cannot be bounded. Show spend, warn at 80% and stop at the configured limit ($5 default). Revisit unresolved work after reset. No model suggestion can authorize a write.
+
+## 6. Approval, execution and recovery
+
+Every proposal carries the original path, current revision, desired destination, selected tracks, expected files, affected originals and approval scope. Reviewers may submit any eligible subset. Display blocking reasons on individual rows. Keep unrelated items moving.
+
+| Situation | Required behavior |
+|---|---|
+| Dry Run | Persist proposed actions and review decisions in application data. Block media changes, output encodes and automatic Plex refreshes. Allow explicitly requested Plex refreshes. |
+| Switch to live mode | Confirm the change, revalidate the selected plan and request fresh execution approval for simulated approvals. |
+| Individual decisions | Require separate approval for directory renames, replacements, source combinations, uncertain identifications and probable or possible duplicates. |
+| Batch decisions | Admit standard renames, approved quarantine candidates, restores and encodes. Show count and expected space for reviewed permanent deletions. |
+| Changed input or target | Hold affected actions for a new preview. Do not reuse approval for changed consequences. |
+| Explicit automatic cleanup | Test the exact category and all prerequisites again immediately before deletion. Exclusions, protected roots and Dry Run override cleanup. |
+
+**Proposed mode transition.** When switching into Dry Run while a write is active, stop dispatching new writes and show the outstanding work. Offer to wait or safely interrupt. Show Dry Run as active only when media writes have stopped. Recheck mode before each new operation, retry and cleanup.
+
+**File transfer lifecycle.** Record intent first. Validate identity, complete target path and permissions, then reserve capacity accounting for concurrent jobs and the configured reserve (10 GB by default). Write to a unique temporary destination. Never overwrite an unrelated file. Recheck the input revision before accepting a result. Compare full-file SHA-256 on network and cross-physical-drive transfers. Verify interrupted same-drive copies as well. Publish only verified outputs, confirm their final locations and only then retire the source of an approved move. A same-volume rename requires identity and destination checks.
+
+**Recovery.** Reconcile attempts with disk state after restart. A partial copy is never a completed output. Resume only if the original is unchanged and the partial copy belongs to this attempt. A checksum mismatch restarts from the beginning within the shared three-retry limit. Preserve the source and seek intervention after exhaustion. If a verified destination and source both remain after interruption, reconcile the recorded action before any source removal. If uncertain, stop that item for review. Retry offline drives every five minutes by default. Resume low-space work only after the reserve is satisfied.
+
+## 7. Encoding, track selection and delivery
+
+**Planning.** Expand each approved source into the required episode or movie outputs. Choose the least disruptive compliant operation. Pass through compatible streams if no edit is required. Remux container-only changes. Use HandBrakeCLI for required encodes. Apply output metadata and verify even when video streams are copied. Keep original source files unchanged during processing.
+
+| Source | MP4 without retained subtitles | MKV with selectable subtitles |
+|---|---|---|
+| SD | Profile-720p, preserve dimensions | Profile-720p-Subs, preserve dimensions |
+| 720p | Profile-720p | Profile-720p-Subs |
+| 1080p or 4K | Profile-1080p | Profile-1080p-Subs |
+
+Target H.264 Level 4.1 and reduce 4K to 1080p. Check the actual preset and effective output options. Disable hardware acceleration by default. If a preset would upscale SD, burn subtitles or otherwise violate a confirmed requirement, hold the job for correction.
+
+**Audio and subtitles.** Select one normal English source track, preferring 5.1, stereo, then other layouts. Break ties by quality. Exclude commentary and descriptive audio. Otherwise prefer the production language and require English dialogue subtitles except for confirmed exceptions. Preserve forced translations on ordinary English productions. Apply the anime defaults and fallback rules in Requirements §10. Prefer embedded tracks, use suitable external sources when required and keep every retained track selectable. Uncertain labels, existing burn-in and suspected timing problems require review.
+
+**Timeline.** Map ordered episode tokens to named intervals. For two episodes with shared opening and closing, fade 1 to fade 2 supplies episode one and fade 2 to fade 3 supplies episode two. Extend the sequence for more episodes. Retain half a second of black at each end when available, otherwise use the darkest frame. Check durations and internal transitions before accepting boundaries. For single episodes preserve cold openings and story material during or after credits. Verify audio, subtitle timing and retained story material across cuts. Route ambiguous cuts to review.
+
+**Queue.** Start with one encode. Reserve resources separately for scanning and encoding. Pausing the queue drains active jobs. An immediate job pause must preserve the active work and be validated against the selected tool. Restore queue state on restart and restart interrupted encodes if continuation is unavailable. Do not misreport a restart as an in-place resume. Keep failed items for review. Optional one-use shutdown waits for verified success and idle scans and operations, with a cancelable 60-second countdown. Recheck eligibility before shutdown.
+
+**Naming and metadata.** Use Requirements §8 as the controlling list of patterns. Preview actual extensions and full paths before approval. Keep the movie theatrical name and year separate. For TV, use the English episode title and its air year. Preserve edition and processing notes, excluding provider IDs and source paths. A single alternative uses the primary filename with its edition note. Distinct editions remain distinct throughout comparison and review.
+
+**Delivery.** Validate playability, expected edited duration, resolution, selected streams, embedded fields and encoder results. Hold verified outputs under Encode Destination in TV or Movie. Final transfer remains separate. No automatic delivery to Plex is proposed. If verification fails, preserve or restore the staging source and continue unaffected jobs.
+
+## 8. Quarantine and deletion decisions
+
+| Evidence | Outcome |
+|---|---|
+| All episodes already verified, no output made | Offer Existing in Plex quarantine. Require explicit approval for deletion. |
+| New outputs verified, skipped episodes confirmed against both inventories | Move staging originals to Encoded Originals. Protect every contributing original. |
+| Replacement only matches an old title or path | Retain originals. Require review if the specific new file cannot be established. |
+| Every required new output confirmed on disk and recognized in Plex | Permit automatic cleanup of eligible Encoded Originals in live mode. |
+| Offline share, incomplete scan, mismatch or missing verification | Keep affected records and files pending. No inference of successful removal. |
+| Approved duplicate or unplayable item | Place under the primary reason and preserve all reasons. No expiry-based media deletion. |
+
+For an externally moved replacement, compare the expected final file digest with the observed file and confirm that the current Plex media entry represents that version. A digest on disk alone cannot establish Plex recognition. If Plex information is stale or ambiguous, suspend removal. Group refresh requests during live operation. A refresh request alone proves nothing about the output.
+
+**Example.** Episodes 1 and 3 are satisfactory in both Plex and the filesystem inventory. Episode 2 needs encoding. Verify episode 2 before moving the source to TV under Encoded Originals. Hold it until the specific episode 2 output is verified in both places. If episode 3 was never verified because a share disconnected, the original stays in staging until that check succeeds.
+
+Preserve series and season context, route unknown types to Unidentified and suffix collisions only on quarantine entry. Restoring uses the original name and location unless the user chooses an alternative. Pause conflicts, defer unavailable roots and recreate confirmed missing directories on accessible roots. Confirm removal before deleting the quarantine file record. Keep the separate 30-day event log.
+
+Source cleanup follows §13. Protect excluded subtrees and configured roots. Never equate a stable recovery file with a completed download. Simulated cleanup has no media side effects.
+
+## 9. Validation plan for a separately authorized phase
+
+No application tests have been run. Use isolated synthetic media, known expected outcomes and simulated services. Keep calibration examples separate from the representative acceptance set. Include a mix of repetitive intros, short cartoons, edits, altered titles, legitimate duplicate encodes, language exceptions and episode numbering conflicts.
+
+| Case | Evidence required for acceptance |
+|---|---|
+| Initial startup and themes | Light on first run, Dark selectable and persisted. Verify contrast, focus, scaling, selection retention and visible mode in both themes. |
+| Diacritics | Composed and decomposed spellings prompt correctly. Keep, replace, edit and defer respect approval. Two proposed names converging on the same destination cannot overwrite it. |
+| Storage isolation | Simulate the test volume offline or replaced, overlapping roots, excluded folders, insufficient space and long paths. No fallback to live roots. |
+| Dry Run | Compare media directory trees, contents and metadata before and after all operations. Zero media changes. Confirm saved decisions, no completed simulation and fresh live approvals. |
+| Identification | Correct automatically accepted titles divided by all automatically accepted titles must be at least 99%. Report counts and review coverage. No accepted examples means insufficient evidence. |
+| Duplicate detection | Zero false positives in the high-confidence set. Include known positive pairs and visually similar negatives. Report missed duplicates and total classified pairs so an empty result cannot masquerade as success. |
+| Encoding and recovery | Check all presets and wrapper cases, SD dimensions, trimming, multi-output failure, track selection and sync, metadata round trips, active pause, recovery and failed-job isolation. |
+| Quarantine | Exercise every row in §8 plus stale Plex entries, unresolved moves, ambiguous replacements, manual and external removals, protected sidecars and conflicting restores. No premature deletion. |
+| Network and outages | Interrupt transfers at different stages, corrupt a partial file and disconnect a share. Check full-file verification, retry limits and preservation of sources. Simulate service rate limits and budget exhaustion. |
+| Database and restart | Simulate corruption and interrupted jobs. Check backup rotation, explicit restoration, imports, protected choices, pending approvals and recovery of prior queue state. |
+| Capacity | Simulate a large inventory. Record first-pass and incremental LAN throughput, UI response, storage consumption and network use. Set the minimum LAN speed after measurement. |
+
+The formal report should identify test data, versions, settings, expected and observed results, failures, corrective actions and retest evidence. Document and resolve every failed acceptance test before production deployment. Require explicit authorization for production access after successful testing. All destructive-operation safeguards must pass before production changes.
+
+### Items to validate before relying on the design
+
+- Check installed tool support for immediate pause, selected preset import, timing precision, subtitle defaults and metadata preservation. Fit each tool to its supported role. Flag unsupported operations instead of silently changing the output.
+- Confirm whether Plex exposes enough evidence to distinguish replacement versions in the user's environment. Until established, unresolved replacements remain protected.
+- Confirm how the download client signals completion, including any repair and extraction. Keep affected automatic source cleanup pending when completion is unknown.
+- Final Plex placement and backup procedures remain deferred. This design does not change existing backup procedures.
+
+### Technical references
+
+- [Windows Unicode normalization](https://learn.microsoft.com/en-us/windows/win32/intl/using-unicode-normalization-to-represent-strings) covers composed and decomposed forms used in name review.
+- [SQLite journal limitations](https://sqlite.org/wal.html) and [online backups](https://sqlite.org/backup.html) inform local inventory and snapshot handling.
+- [HandBrake CLI reference](https://handbrake.fr/docs/en/latest/cli/command-line-reference.html) and [FFprobe documentation](https://ffmpeg.org/ffprobe.html) inform the proposed tool roles. Installed builds and presets still require validation.

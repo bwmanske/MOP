@@ -1,5 +1,12 @@
-# During design, publish only the public project overview and this file.
-# Explicitly allow additional reviewed paths when implementation begins.
+# Only publish reviewed files. Keep local settings, media, databases,
+# backups, credentials and unreviewed documents out of Git.
 /*
 !/.gitignore
 !/README.md
+!/AGENTS.md
+!/docs/
+/docs/*
+!/docs/REQUIREMENTS.md
+!/docs/DECISIONS.md
+!/docs/OPEN_QUESTIONS.md
+!/docs/DETAILED_DESIGN.md
