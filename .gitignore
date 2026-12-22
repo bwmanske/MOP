@@ -1,0 +1,5 @@
+# During design, publish only the public project overview and this file.
+# Explicitly allow additional reviewed paths when implementation begins.
+/*
+!/.gitignore
+!/README.md
