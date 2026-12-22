@@ -8,8 +8,5 @@ The three cleanup questions from the requirements review are resolved in section
 ## Acceptance criteria
 - Set a minimum acceptable LAN scanning speed after baseline measurements are available.
 
-## Design review
-- Does the download client move completed downloads to a separate directory after any repair and extraction, or do they stay in the download directory? Hold cleanup when completion is uncertain.
-
 ## Development status
 - Detailed design is authorized. See DETAILED_DESIGN.md for the proposed design and validation items. Application code remains deferred until separately authorized.

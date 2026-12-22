@@ -230,7 +230,9 @@ Detailed design is authorized. Application coding requires separate approval. Pr
 
 MOP (Media Organizer for Plex) tracks the README, ignore rules, agent guidance and reviewed design documents together. Keep personal configuration and unredacted snapshots outside public version control.
 
-The download client's completion signal remains to be confirmed.
+Always exclude the temporary work subtree from scanning, monitoring and cleanup. Run normal media integrity checks on stable files in the download root even after failed PAR verification. A file that fails PAR verification but passes media integrity checks may proceed with user approval. Downloads moved to other configured Source directories count as complete after the stability interval.
+
+For downloads remaining in the root, require both the configured period without changes (10 minutes by default) and confirmed absence of associated temporary files. A read-only presence check is allowed despite the temporary subtree's exclusion from media scans. In live mode, automatic .NZB, .PAR and .PAR2 deletion then applies even if PAR verification failed.
 
 ## Accepted or working assumptions
 

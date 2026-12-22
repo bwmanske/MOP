@@ -186,6 +186,10 @@ Use these independently adjustable initial thresholds, subject to validation on 
 ### Media integrity
 
 - Skip files while they are being downloaded or modified. Consider a file stable only after it has remained unchanged for the configured interval (10 minutes by default). Apply the same rule to manual scans, scheduled scans and files discovered by continuous monitoring.
+- Always exclude the download client's temporary work directory and all descendants from media scans, monitoring and cleanup. Permit only a read-only check for associated temporary files to establish download completion.
+- For a download remaining in the root, require both conditions for completion. Its files must remain unchanged for the configured stability interval (10 minutes by default), and no associated files may remain in the temporary subtree. Unrelated temporary files do not block completion. If either condition cannot be verified, defer automatic cleanup.
+- Run normal media integrity checks on stable files left in the download root, including files that failed PAR verification. If a file failed PAR verification but passes media integrity checks, require user approval before normal processing.
+- Treat downloads moved to other configured Source directories as download-complete once they pass the configured stability interval. Normal integrity checks and approvals still apply.
 - Check each video for playability during initial analysis. Detect missing video or audio streams and unexpectedly short durations. Account for the silent-film and no-dialogue exceptions in section 10.
 - Compare unusually short videos with the expected runtime from metadata when available. Allow for legitimate short films and cartoons.
 - Flag suspected incomplete downloads for review and automatically recheck them once stable before classifying them as unplayable. Explain each detected integrity problem and show the evidence supporting it.
@@ -512,12 +516,12 @@ Batch approval cannot satisfy an individual approval requirement. Previously aut
 
 ## 13. Source directory cleanup
 
-Confirm completion in the download client before automatic source cleanup.
+Download completion and successful PAR verification are separate conditions. Failed PAR verification alone does not exempt recovery files from automatic cleanup.
 
 These rules apply to Source Drives. Excluded files and directories, including the contents of excluded directories, are protected from automatic cleanup. In Dry Run, show proposed cleanup actions without modifying files or directories.
 
-- Wait until the associated download has finished and the files meet the configured stability interval before automatic source cleanup. A stable individual file does not establish that the download has finished.
-- Once these conditions are met during normal operation, automatically and permanently delete `.NZB`, `.PAR` and `.PAR2` files.
+- Apply the location-specific completion and stability rules in section 5 before automatic source cleanup. In the download root, a stable recovery file alone does not establish completion.
+- Once these conditions are met during normal operation, automatically and permanently delete `.NZB`, `.PAR` and `.PAR2` files, including those in the download root. The temporary subtree stays excluded.
 - Flag `.NFO`, `.SFV` and `.DIZ` files for review. Permanently delete them only after user approval.
 - Flag possible sample videos for review. Permanently delete only confirmed samples approved for removal.
 - Automatically delete an external subtitle file only after verifying that the output MKV successfully incorporates it as a selectable track.

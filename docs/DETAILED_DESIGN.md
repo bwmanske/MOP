@@ -177,7 +177,17 @@ For an externally moved replacement, compare the expected final file digest with
 
 Preserve series and season context, route unknown types to Unidentified and suffix collisions only on quarantine entry. Restoring uses the original name and location unless the user chooses an alternative. Pause conflicts, defer unavailable roots and recreate confirmed missing directories on accessible roots. Confirm removal before deleting the quarantine file record. Keep the separate 30-day event log.
 
-Source cleanup follows §13. Protect excluded subtrees and configured roots. Never equate a stable recovery file with a completed download. Simulated cleanup has no media side effects.
+Source cleanup follows §13 of the requirements. Protect excluded subtrees and configured roots. Never equate a stable recovery file with a completed download. Simulated cleanup has no media side effects.
+
+**Download handling**
+
+| Observation | Required behavior |
+|---|---|
+| File inside the configured temporary work directory | Exclude the subtree from media scans, monitoring and cleanup. Permit a read-only check for associated temporary files only. |
+| Download remaining in the root | Confirm that its files stayed unchanged for the configured interval and that no associated temporary files remain. Check each download independently. If the temporary location is inaccessible or association is uncertain, defer cleanup. |
+| Stable media in the download root | Run normal integrity analysis even after failed PAR verification. If media passes despite a PAR failure, obtain user approval before processing. |
+| Download moved to another configured source directory | Treat the download as complete after the stability interval. Reconcile the move and apply normal integrity and approval rules. |
+| .NZB, .PAR or .PAR2 in the download root | Automatically delete in live mode after download completion and stability. A failed PAR check does not prevent cleanup. Never clean an active download or excluded subtree. |
 
 ## 9. Validation plan for a separately authorized phase
 
@@ -203,7 +213,7 @@ The formal report should identify test data, versions, settings, expected and ob
 
 - Check installed tool support for immediate pause, selected preset import, timing precision, subtitle defaults and metadata preservation. Fit each tool to its supported role. Flag unsupported operations instead of silently changing the output.
 - Confirm whether Plex exposes enough evidence to distinguish replacement versions in the user's environment. Until established, unresolved replacements remain protected.
-- Confirm how the download client signals completion, including any repair and extraction. Keep affected automatic source cleanup pending when completion is unknown.
+- Validate with synthetic downloads. Hold cleanup for unstable files, stable files with associated temporary work, or an inconclusive check. Confirm eligibility for stable files with only unrelated temporary work, including failed PAR verification. Test the separate rule for moves to other source directories.
 - Final Plex placement and backup procedures remain deferred. This design does not change existing backup procedures.
 
 ### Technical references
