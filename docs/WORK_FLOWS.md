@@ -1,10 +1,10 @@
 # MOP — Workflows and screen mockups
 
-**Early review • Design only • Phase 1 on hold**
+**Approved workflows and mockups • Phase 1 in development**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
-Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. Screen layouts and control labels are proposals for review. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. Later workflows remain outside Phase 1. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
 
 | If you want to… | Start here |
 |---|---|
@@ -145,7 +145,7 @@ For duplicates, unplayable media and items already in Plex, use a different revi
 
 ## Review checklist
 
-Please mark each item **Keep**, **Change** or **Discuss**. The questions concern the proposed screens. Previously approved safety rules still apply.
+The initial review is complete. Retain these questions for future usability checks. Previously approved safety rules still apply.
 
 | Screen | Question |
 |---|---|
@@ -157,4 +157,4 @@ Please mark each item **Keep**, **Change** or **Discuss**. The questions concern
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 remains on hold pending review and explicit authorization to begin coding.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 is authorized. Phase 2 requires separate approval.

@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Design authorized. Implementation, application testing and production access remain outside this phase.
+**Phase**  Phase 1 is authorized for the foundation, main window, themes, settings and isolated tests. Phase 2 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -197,9 +197,9 @@ Source cleanup follows §13 of the requirements. Protect excluded subtrees and c
 | Download moved to another configured source directory | Treat the download as complete after the stability interval. Reconcile the move and apply normal integrity and approval rules. |
 | .NZB, .PAR or .PAR2 in the download root | Automatically delete in live mode after download completion and stability. A failed PAR check does not prevent cleanup. Never clean an active download or excluded subtree. |
 
-## 9. Validation plan for a separately authorized phase
+## 9. Validation plan
 
-No application tests have been run. Use isolated synthetic media, known expected outcomes and simulated services. Keep calibration examples separate from the representative acceptance set. Include a mix of repetitive intros, short cartoons, edits, altered titles, legitimate duplicate encodes, language exceptions and episode numbering conflicts.
+See the README for Phase 1 checks. Full media acceptance testing remains pending. Use isolated synthetic media, known expected outcomes and simulated services. Keep calibration examples separate from the representative acceptance set. Include a mix of repetitive intros, short cartoons, edits, altered titles, legitimate duplicate encodes, language exceptions and episode numbering conflicts.
 
 | Case | Evidence required for acceptance |
 |---|---|

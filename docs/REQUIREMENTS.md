@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Detailed design authorized. Application code and production access remain unauthorized.
+Status: Phase 1 implementation authorized. Phase 2 and production access remain unauthorized.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
 
 ## 1. Purpose and scope
@@ -560,4 +560,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The comprehensive requirements review is complete. The user explicitly authorized detailed design only. Do not write application code until separately authorized.
+The comprehensive requirements review is complete. The user approved the workflows and screen mockups. Phase 1 covers the application foundation, main window, themes and settings. Phase 2 requires separate explicit authorization.

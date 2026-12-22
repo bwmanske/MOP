@@ -254,4 +254,8 @@ For downloads remaining in the root, require both the configured period without 
 
 ## Transfer decision
 
-Keep AGENTS.md at the repository root and project documents under docs. The detailed design authorization above governs the current phase.
+Keep AGENTS.md at the repository root and project documents under docs. The latest authorization below governs implementation.
+
+## Phase 1 authorization
+
+The user approved WORK_FLOWS.md and all seven screen mockups. Phase 1 covers the native application foundation, main window, Light and Dark themes, and settings. Use a feature branch and isolated tests. Phase 2 requires explicit user approval. No production access is authorized.

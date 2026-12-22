@@ -13,4 +13,4 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Detailed design is authorized. See DETAILED_DESIGN.md for the proposed design and validation items. Application code remains deferred until separately authorized.
+- Phase 1 is authorized for the foundation, window, themes and settings. Phase 2 remains on hold pending explicit authorization.

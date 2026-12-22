@@ -21,3 +21,13 @@
 !/docs/mockups/quarantine.png
 !/docs/mockups/live-approval.png
 !/docs/mockups/settings.png
+!/CMakeLists.txt
+!/src/
+/src/*
+!/src/main.cpp
+!/src/settings.h
+!/src/settings.cpp
+!/tests/
+/tests/*
+!/tests/settings_tests.cpp
+!/tests/window_tests.cpp

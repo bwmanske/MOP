@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: detailed design only
+## Current phase: Phase 1 implementation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,9 +9,7 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phase 1 remains on hold pending user review of the workflows and mockups and explicit authorization to begin coding.
-
-The user has authorized detailed design. Maintain the requirements, decision history, open questions and design in prose and diagrams. **No application code until the user explicitly authorizes implementation.** Do not create project scaffolding, executable schemas, build files, prototypes or test programs during design. Design choices remain proposals unless explicitly accepted.
+The user approved the workflows and mockups and authorized Phase 1 only. Work on the native application foundation, main window, themes, settings and their isolated tests. Do not start Phase 2 without explicit authorization. Production access remains prohibited.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 
@@ -23,7 +21,7 @@ Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable si
 
 ## Safety and data handling
 
-- During design, do not access actual media shares or scan the user's library. Use a separate workspace for isolated synthetic tests when authorized. Keep configured production paths intact. Future production access requires successful testing and explicit authorization.
+- Do not access actual media shares or scan the user's library. Use a separate workspace for isolated synthetic tests when authorized. Keep configured production paths intact. Future production access requires successful testing and explicit authorization.
 - Do not change production Plex, source, staging or quarantine paths without explicit authorization and the application's approval requirements.
 - Dry Run must allow persistent SQLite writes, identification caches and review decisions while prohibiting modifications to media files/directories, including copying, moving, renaming, deletion, quarantine moves and output encodes. Keep simulated/planned actions distinct from completed actions.
 - Require manual confirmation for directory renames and human review for consequential decisions. Use conservative duplicate detection. Do not automatically remove media based on an uncertain match or LLM suggestion.
@@ -31,7 +29,7 @@ Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable si
 - Preserve human-reviewed title corrections across scans. Do not automatically delete or reset the database. User may decide to rebuild it.
 - Remove a quarantine file record only on confirmed removal. Retain the separate activity entry under the approved 30-day log policy.
 - Never place real API keys in source, examples, docs, logs or Git commits. Do not transmit full media contents or sensitive paths to an external service without approval.
-- If implementation is authorized later, confirm scope, use incremental changes and tests, and verify destructive-operation safeguards before production use.
+- Stay within the authorized phase, use incremental changes and tests, and verify destructive-operation safeguards before production use.
 
 ## Documentation and local workflow
 
