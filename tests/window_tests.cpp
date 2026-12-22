@@ -1,5 +1,6 @@
 #include "settings.h"
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 using namespace mop;
 
@@ -61,9 +62,16 @@ int wmain(int argc,wchar_t** argv) try {
     {
         Child first(exe);
         HWND h=first.find(L"MOP.Main");
+        CHECK(!fs::exists(dir/L"Data"));
+        CHECK(fs::create_directory(dir/L"Data"));
         Child second(exe);
         second.wait();
+        CHECK(fs::remove(dir/L"Data"));
+        CHECK(GetClassLongPtrW(h,GCLP_HICON)!=0);
         click(h,107);
+        CHECK(SendDlgItemMessageW(h,319,LB_GETCOUNT,0,0)==1);
+        RECT original{};
+        CHECK(GetWindowRect(GetDlgItem(h,500),&original));
         click(h,309); // Add a source
         CHECK(SendMessageW(GetDlgItem(h,500),WM_SETTEXT,0,LPARAM((dir/L"Synthetic").c_str())));
         click(h,201);
@@ -71,16 +79,30 @@ int wmain(int argc,wchar_t** argv) try {
         wchar_t value[512]{};
         SendDlgItemMessageW(h,500,WM_GETTEXT,512,LPARAM(value));
         CHECK(Text(value)==(dir/L"Synthetic").wstring());
+        CHECK(SendDlgItemMessageW(h,319,LB_GETCOUNT,0,0)==2);
+        CHECK(SendDlgItemMessageW(h,319,LB_SETCURSEL,1,0)==1);
+        SendMessageW(h,WM_COMMAND,MAKEWPARAM(319,LBN_SELCHANGE),LPARAM(GetDlgItem(h,319)));
+        auto temporary=dir/L"Synthetic/Work";
+        CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM(temporary.c_str())));
         click(h,201);
         click(h,306);
         SetWindowPos(h,nullptr,0,0,1000,700,SWP_NOMOVE|SWP_NOZORDER);
-        for (int id=200;id<=208;++id) click(h,id);
+        SendMessageW(h,WM_NULL,0,0);
+        SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0);
+        CHECK(GetScrollPos(h,SB_VERT)>0);
+        SendMessageW(h,WM_VSCROLL,SB_TOP,0);
+        click(h,200);
+        RECT resized{};
+        CHECK(GetWindowRect(GetDlgItem(h,500),&resized));
+        CHECK(resized.bottom-resized.top==original.bottom-original.top);
+        for (int id=201;id<=208;++id) click(h,id);
         click(h,203);
         click(h,318);
         click(h,309);
         CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM(L"example.invalid")));
         click(h,300);
         auto read=load(config);
+        CHECK(read.values.at(L"temporary")==temporary.wstring());
         CHECK(read.hosts.size()==1 && read.hosts[0].at(L"host")==L"example.invalid");
         CHECK(read.on(L"dark") && read.sources.size()==1);
         CHECK(read.sources.at(0).at(L"path")== (dir/L"Synthetic").wstring());
@@ -111,6 +133,30 @@ int wmain(int argc,wchar_t** argv) try {
         again.wait();
     }
     CHECK(!fs::exists(dir/L"Synthetic") && !fs::exists(dir/L"Data"));
+    std::ofstream(config,std::ios::binary)<<"invalid";
+    {
+        Child cancel(exe);
+        HWND dialog=cancel.find(L"#32770");
+        CHECK(GetDlgItem(dialog,1003));
+        PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);
+        cancel.wait();
+        CHECK(fs::file_size(config)==7);
+    }
+    {
+        Child recovery(exe);
+        auto dialog=recovery.find(L"#32770");
+        PostMessageW(dialog,WM_COMMAND,1003,0);
+        for (int i=0;i<100 && IsWindow(dialog);++i) Sleep(20);
+        dialog=recovery.find(L"#32770");
+        CHECK(GetDlgItem(dialog,IDYES));
+        PostMessageW(dialog,WM_COMMAND,IDYES,0);
+        HWND h=recovery.find(L"MOP.Main");
+        CHECK(load(config).on(L"dry"));
+        PostMessageW(h,WM_CLOSE,0,0);
+        recovery.wait();
+        CHECK(fs::file_size(dir/L"MOP.settings.bak")==7);
+        fs::remove(dir/L"MOP.settings.bak");
+    }
     fs::remove(exe);
     fs::remove(config);
     CHECK(fs::remove(dir));

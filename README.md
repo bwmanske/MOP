@@ -24,14 +24,16 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\Release\MOP.exe
 ```
 
-The settings tests use synthetic data. The window test runs a private copy of the executable in a new test folder, opens native windows and checks settings, restart, a second launch and the Dry Run warning. Run it in an interactive desktop session.
+The tests use synthetic data. The junction test requires a local NTFS build folder and PowerShell. It creates a temporary directory link to test aliases and removes it after the test. The window test runs a private copy of the executable in a new test folder, opens native windows and checks settings, restart, a second launch and the Dry Run warning. Run it in an interactive desktop session.
 
 ## Review Phase 1
 
 - Open **Settings** with **Ctrl+,**. Select **Appearance** to preview Light or Dark. Use **Ctrl+S** to save or **Discard** to revert unsaved edits.
-- In **Locations**, add one Source or Plex folder at a time. Use the arrows to move between entries. **Scanning** edits the interval for the selected folder. **Limits** separates global limits from computer-specific limits.
+- In **Locations**, use **+ Source** or **+ Plex**, then select a row to edit its full path. Separate exclusions with semicolons. Select **Temporary work** to configure the subtree excluded from future scanning, monitoring and cleanup. It may be inside a Source folder. The safety panel checks configured paths and resolves local junctions, including missing leaf folders. It does not verify access to offline shares. **Scanning** edits the interval for the selected folder. **Limits** separates global limits from computer-specific limits.
 - **Review live mode** requires confirmation and saves the mode separately. Imports preserve the current mode. **Start with Windows** is a separate per-user Windows change requiring confirmation. It is excluded from imports and exports.
 - Settings use a versioned UTF-16 file named `MOP.settings` beside the executable, with a per-user fallback in `%APPDATA%\MediaOrganizer` for read-only installations. **Recovery** shows its location. Keep exports private because they include folder and tool paths. Export to a new filename.
+- **Encoding** checks local Windows executable format and expected filenames without running utilities. Non-local tools remain unchecked. Availability does not establish version or preset compatibility.
+- Version 1 settings load with the temporary path blank. Saving uses version 2. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
 - Services display environment variable presence only. No service requests, scans, monitoring, database operations, media transfers, encoding or shutdown are active. Use synthetic paths for review. Other workspaces are placeholders.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).

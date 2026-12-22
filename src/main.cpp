@@ -17,7 +17,7 @@ enum Command {
     Overview=100, Library, Review, Compare, Encoding, Quarantine, Activity, Preferences,
     Locations=200, Appearance, Scanning, Limits, Playback, Encoder, Services, Recovery, Startup,
     Apply=300, Revert, Import, Export, Dry, Light, Dark, Sources, Plex, Add, Remove,
-    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, FirstField=500
+    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
 const wchar_t* icons[]={L"\uE80F",L"\uE8F1",L"\uE9D5",L"\uE7C4",L"\uE714",L"\uE72E",L"\uE81C",L"\uE713"};
@@ -73,6 +73,10 @@ Text browse(HWND owner,bool file) {
     return path;
 }
 
+HICON appIcon() {
+    return LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));
+}
+
 struct Window {
     HWND hwnd{};
     Settings saved, draft;
@@ -80,8 +84,37 @@ struct Window {
     int page=Overview, tab=Locations, w=0, h=0;
     bool source=true, building=false, inTray=false;
     size_t index=0, hostIndex=0;
-    bool hostView=false;
+    bool hostView=false, temporary=false;
+    size_t checkIndex=0;
+    size_t toolIndex=0;
     double scale=1;
+    int xOffset=0, yOffset=0;
+    void scroll(int bar,int value) {
+        int& offset=bar==SB_HORZ?xOffset:yOffset;
+        SetScrollPos(hwnd,bar,value,TRUE);
+        int dest=GetScrollPos(hwnd,bar);
+        if (dest==offset) return;
+        int dx=bar==SB_HORZ?offset-dest:0, dy=bar==SB_VERT?offset-dest:0;
+        offset=dest;
+        for (auto c:controls) {
+            RECT r{};
+            GetWindowRect(c,&r);
+            MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
+            SetWindowPos(c,nullptr,r.left+dx,r.top+dy,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
+    void reveal(HWND c) {
+        if (!c || building || !IsChild(hwnd,c)) return;
+        RECT r{},area{};
+        GetClientRect(hwnd,&area);
+        GetWindowRect(c,&r);
+        MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
+        if (r.left<0 || r.right>area.right)
+            scroll(SB_HORZ,xOffset+(r.left<0?r.left:r.right-area.right));
+        if (r.top<0 || r.bottom>area.bottom)
+            scroll(SB_VERT,yOffset+(r.top<0?r.top:r.bottom-area.bottom));
+    }
     HFONT fonts[4]{};
     COLORREF colors[13]{};
     HBRUSH surface{};
@@ -105,7 +138,7 @@ struct Window {
         HIGHCONTRASTW hc{sizeof(hc)};
         bool contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
         BOOL dark=draft.on(L"dark") && !contrast;
-        DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+        if (hwnd) DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
         const unsigned light[]={0xf4f7fb,0xffffff,0x172033,0x50647c,0x1556a0,0xe3efff,0xcbd7e5,
                                 0x172536,0xd7e3f2,0x224779,0xffffff,0xfff2db,0x874100};
         const unsigned night[]={0x101722,0x18202b,0xf1f5fa,0xb5c4d6,0x9ccbff,0x213c5a,0x465970,
@@ -141,6 +174,7 @@ struct Window {
         PAINTSTRUCT ps{};
         HDC dc=BeginPaint(hwnd,&ps);
         fill(dc,ps.rcPaint,Canvas);
+        SetViewportOrgEx(dc,-xOffset,-yOffset,nullptr);
         for (auto& b:boxes) fill(dc,b.rect,b.color);
         for (auto& l:labels) draw(dc,l.rect,l.text,l.font,l.color);
         EndPaint(hwnd,&ps);
@@ -149,8 +183,7 @@ struct Window {
         int id=int(d.CtlID);
         bool side=id>=Overview && id<=Preferences;
         bool selected=id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
-            (id==Dark && draft.on(L"dark")) || (id==Global && !hostView) || (id==Hosts && hostView) ||
-            (id==Sources && source) || (id==Plex && !source);
+            (id==Dark && draft.on(L"dark")) || (id==Global && !hostView) || (id==Hosts && hostView);
         bool primary=id==Apply || selected;
         Color back=side?(selected?Active:Rail):(primary?Accent:Surface);
         Color fg=side?RailInk:(primary?White:Ink);
@@ -222,40 +255,94 @@ struct Window {
         label(a+half+44,362,half-44,L"External tools",Bold);
         int y=396;
         for (Text tool:{L"HandBrakeCLI",L"FFmpeg",L"FFprobe"}) {
-            label(a+half+44,y,half-44,tool+(saved.values.at(tool).empty()?L"   ·   No path set":L"   ·   Path set"),Body,Muted);
+            label(a+half+44,y,half-44,tool+L"   ·   "+toolStatus(saved.values.at(tool),tool),Body,Muted);
             y+=33;
         }
         label(a,548,width,L"Phase 1   /   Only settings are available. Media operations and connections are inactive.",Body,Muted);
     }
 
     auto& roots() { return source?draft.sources:draft.plex; }
+    int selectedRow() const {
+        if (temporary) return int(draft.sources.size()+draft.plex.size());
+        return int(index+(source?0:draft.sources.size()));
+    }
+    Text rowText(int row) const {
+        if (row<int(draft.sources.size())) return L"Source     "+draft.sources[row].at(L"path");
+        row-=int(draft.sources.size());
+        if (row<int(draft.plex.size())) return L"Plex          "+draft.plex[row].at(L"path");
+        const auto& path=draft.values.at(L"temporary");
+        return L"Temporary work     "+(path.empty()?Text(L"Not set"):path);
+    }
+    void updateChecks() {
+        if (page!=Preferences || tab!=Locations || building) return;
+        Text issue=locationIssue(draft);
+        bool empty=draft.sources.empty() && draft.plex.empty();
+        bool excluded=!draft.values.at(L"temporary").empty();
+        auto& overlap=labels.at(checkIndex);
+        overlap.text=!issue.empty()?issue:empty?L"Add scan locations":L"✓   No overlapping roots found";
+        overlap.color=issue.empty()?Ink:Warning;
+        auto& temp=labels.at(checkIndex+1);
+        temp.text=!excluded?L"Temporary work not configured":
+            issue.empty()?L"✓   Temporary subtree excluded":L"Check temporary exclusion";
+        temp.color=excluded && issue.empty()?Ink:Warning;
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }
     void locations() {
-        auto& list=roots();
-        child(Sources,L"Sources",220,178,96,34);
-        child(Plex,L"Plex",320,178,74,34);
-        child(Add,L"+ Add folder",408,178,118,34);
-        if (list.empty()) {
-            label(220,242,w-270,source?L"No incoming folders yet. Add a source for raw media.":L"No Plex folders yet. Add a vetted library folder.",Body,Muted);
-        } else {
-            index=std::min(index,list.size()-1);
-            child(Remove,L"Remove",534,178,90,34);
-            child(Previous,L"‹",w-225,178,42,34);
-            label(w-170,180,76,std::to_wstring(index+1)+L" of "+std::to_wstring(list.size()));
-            child(Next,L"›",w-90,178,42,34);
-            auto& f=list[index];
-            field(source?L"Source folder":L"Plex folder",f.at(L"path"),218,220,0,1);
-            field(L"Exclusions   ·   folders, patterns or extensions separated by ;",f.at(L"exclude"),279,220,w-470);
-            if (source) toggle(L"Monitor this folder",f.at(L"monitor"),w-235,304,187);
+        if (roots().empty()) {
+            if (!temporary && (!draft.sources.empty() || !draft.plex.empty())) source=!draft.sources.empty();
+            else temporary=true;
         }
-        box(220,353,w-268,1,Edge);
-        label(220,361,w-270,L"Processing destinations",Bold);
+        if (!temporary) index=std::min(index,roots().size()-1);
+        int split=220+(w-268)*57/100;
+        label(220,169,130,L"Scan locations",Bold);
+        child(Add,L"+ Source",352,168,91,30);
+        child(Plex,L"+ Plex",450,168,78,30);
+        if (!temporary) child(Remove,L"Remove",535,168,86,30);
+        auto r=rect(220,205,split-240,85);
+        HWND list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",nullptr,
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
+            r.left,r.top,r.right-r.left,r.bottom-r.top,hwnd,HMENU(INT_PTR(RootList)),nullptr,nullptr);
+        controls.push_back(list);
+        SendMessageW(list,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
+        for (int i=0;i<=int(draft.sources.size()+draft.plex.size());++i)
+            SendMessageW(list,LB_ADDSTRING,0,LPARAM(rowText(i).c_str()));
+        SendMessageW(list,LB_SETCURSEL,selectedRow(),0);
+        box(split,168,w-split-48,122,Tint);
+        int width=w-split-76;
+        label(split+14,172,width,L"Safety checks",Bold);
+        checkIndex=labels.size();
+        label(split+14,200,width,L"");
+        label(split+14,228,width,L"");
+        label(split+14,256,width,draft.values.at(L"stable")+L" minute stability interval",Body,Muted);
+        if (temporary) {
+            field(L"Temporary work folder   ·   excluded subtree",draft.values.at(L"temporary"),290,220,0,1);
+            label(220,351,w-268,L"Excluded from scans, monitoring and cleanup. Leave blank if no temporary folder is used.",Body,Muted);
+        } else {
+            auto& f=roots()[index];
+            field(source?L"Source folder":L"Plex folder",f.at(L"path"),290,220,0,1);
+            label(220,354,143,L"Exclusions",Bold);
+            int id=FirstField+int(bindings.size());
+            bindings[id]={&f.at(L"exclude"),false,0,false};
+            child(id,f.at(L"exclude"),358,355,w-(source?600:406),27,true);
+            if (source) toggle(L"Monitor this folder",f.at(L"monitor"),w-235,351,187);
+        }
+        box(220,393,w-268,1,Edge);
+        label(220,396,w-268,L"Processing destinations",Bold);
         int col=(w-292)/2;
         int i=0;
         for (Text k:{L"TV",L"Movie",L"Encode",L"Quarantine"}) {
-            field(k+L" Destination",draft.values.at(k),393+(i/2)*72,220+(i%2)*(col+24),col,1);
+            field(k+L" Destination",draft.values.at(k),424+(i/2)*67,220+(i%2)*(col+24),col,1);
             ++i;
         }
-        label(220,539,w-270,L"TV and Movie hold staged inputs. Encode holds outputs. Quarantine protects originals.",Body,Muted);
+    }
+    void updateTools() {
+        if (page!=Preferences || tab!=Encoder || building) return;
+        size_t pos=toolIndex;
+        for (Text key:{L"HandBrakeCLI",L"FFmpeg",L"FFprobe"}) {
+            auto& text=labels.at(pos++);
+            text.text=key+L" executable   /   "+toolStatus(draft.values.at(key),key);
+        }
+        InvalidateRect(hwnd,nullptr,FALSE);
     }
     void settings() {
         label(196,59,350,L"Settings",Heading,Ink,48);
@@ -286,12 +373,12 @@ struct Window {
         case Scanning:
             pair(175,L"File stability (minutes)",L"stable",L"Retry offline drives (minutes)",L"retry");
             field(L"Global exclusions   ·   separate folders, patterns or extensions with ;",v.at(L"exclude"),247);
-            if (!roots().empty()) {
+            if (!temporary && !roots().empty()) {
                 auto& f=roots().at(index);
                 hint(323,Text(source?L"Source   /   ":L"Plex   /   ")+f.at(L"path"));
                 field(L"Incremental scan interval (minutes)",f.at(L"minutes"),360,220,col);
                 hint(434,L"0 disables the schedule. Use 1440 for daily or 10080 for weekly.");
-            } else hint(336,L"Add a folder in Locations to configure its scan interval.");
+            } else hint(336,L"Select a Source or Plex folder in Locations to configure its scan interval.");
             hint(501,L"Choose the folder in Locations. Monitoring and scheduled scans are inactive.");
             break;
         case Limits: {
@@ -345,16 +432,17 @@ struct Window {
             break;
         }
         case Encoder: {
+            toolIndex=labels.size();
             int y=169;
             for (Text k:{L"HandBrakeCLI",L"FFmpeg",L"FFprobe"}) {
-                field(k+L" executable",v.at(k),y,220,0,2);
+                field(k+L" executable   /   "+toolStatus(v.at(k),k),v.at(k),y,220,0,2);
                 y+=60;
             }
             pair(351,L"720p preset",L"720p",L"1080p preset",L"1080p");
             pair(414,L"720p subtitle preset",L"720p-Subs",L"1080p subtitle preset",L"1080p-Subs");
             field(L"Concurrent encodes",v.at(L"jobs"),487,220,third);
             toggle(L"Hardware acceleration",v.at(L"hardware"),240+third,513,third);
-            child(Detect,L"Find missing tools",260+2*third,513,third,35);
+            child(Detect,L"Check / find tools",260+2*third,513,third,35);
             break;
         }
         case Services: {
@@ -413,7 +501,21 @@ struct Window {
         labels.clear();
         RECT client{};
         GetClientRect(hwnd,&client);
-        scale=std::min({GetDpiForWindow(hwnd)/96.,client.right/1060.,client.bottom/695.});
+        scale=GetDpiForWindow(hwnd)/96.;
+        // Keep text at the Windows DPI size. Scroll the logical canvas
+        // when it no longer fits, including after a monitor change.
+        for (int pass=0;pass<3;++pass) {
+            GetClientRect(hwnd,&client);
+            SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS,0,px(1060)-1,UINT(client.right),xOffset};
+            SetScrollInfo(hwnd,SB_HORZ,&info,TRUE);
+            info.nMax=px(695)-1;
+            info.nPage=UINT(client.bottom);
+            info.nPos=yOffset;
+            SetScrollInfo(hwnd,SB_VERT,&info,TRUE);
+        }
+        GetClientRect(hwnd,&client);
+        client.right=std::max(client.right,LONG(px(1060)));
+        client.bottom=std::max(client.bottom,LONG(px(695)));
         if (scale<=0) { building=false; return; }
         w=int(client.right/scale+0.5);
         h=int(client.bottom/scale+0.5);
@@ -442,9 +544,14 @@ struct Window {
             label(234,219,w-300,L"You can configure preferences in Settings. No media operations are available.",Body,Muted);
         }
         box(174,h-36,w-174,36,Surface);
-        label(196,h-33,w-450,L"Idle     /     No active jobs     /     Locations unchecked",Body,Muted);
+        label(196,h-33,w-450,L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
         label(w-200,h-33,185,L"Phase 1   ·   Foundation",Body,Muted);
+        int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
+        xOffset=yOffset=0;
+        scroll(SB_HORZ,left);
+        scroll(SB_VERT,top);
         building=false;
+        updateChecks();
         auto next=GetDlgItem(hwnd,focus?focus:page);
         if (next) {
             SetFocus(next);
@@ -453,11 +560,95 @@ struct Window {
         }
         RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
     }
-    bool ask(Text message) {
-        return MessageBoxW(hwnd,message.c_str(),title,MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES;
+    struct Prompt {
+        Window* window;
+        Text text;
+        bool question, recovery;
+    };
+    static INT_PTR CALLBACK dialogProc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
+        auto p=reinterpret_cast<Prompt*>(GetWindowLongPtrW(dialog,DWLP_USER));
+        if (msg==WM_INITDIALOG) {
+            p=reinterpret_cast<Prompt*>(lp);
+            SetWindowLongPtrW(dialog,DWLP_USER,lp);
+            SendMessageW(dialog,WM_SETICON,ICON_SMALL,LPARAM(appIcon()));
+            BOOL dark=p->window->colors[Surface]==RGB(24,32,43);
+            DwmSetWindowAttribute(dialog,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+            SetDlgItemTextW(dialog,1001,p->text.c_str());
+            if (!p->recovery) {
+                SetWindowTextW(dialog,p->question?L"MOP — Confirm change":L"MOP — Check settings");
+                if (!p->question) {
+                    ShowWindow(GetDlgItem(dialog,IDYES),SW_HIDE);
+                    SetDlgItemTextW(dialog,IDNO,L"OK");
+                }
+            }
+            SetFocus(GetDlgItem(dialog,p->recovery?IDCANCEL:IDNO));
+            return FALSE;
+        }
+        if (!p) return FALSE;
+        auto& app=*p->window;
+        if (msg==WM_CTLCOLORDLG || msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT) {
+            SetBkColor(HDC(wp),app.colors[Surface]);
+            SetTextColor(HDC(wp),app.colors[Ink]);
+            return INT_PTR(app.surface);
+        }
+        if (msg==WM_DRAWITEM) {
+            auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+            bool focus=d.itemState&(ODS_FOCUS|ODS_SELECTED);
+            app.fill(d.hDC,d.rcItem,focus?Accent:Tint);
+            SetBkMode(d.hDC,TRANSPARENT);
+            SetTextColor(d.hDC,app.colors[focus?White:Ink]);
+            DrawTextW(d.hDC,caption(d.hwndItem).c_str(),-1,&d.rcItem,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+            if (focus) DrawFocusRect(d.hDC,&d.rcItem);
+            return TRUE;
+        }
+        if (msg==WM_CLOSE) { EndDialog(dialog,IDCANCEL); return TRUE; }
+        if (msg==WM_COMMAND && HIWORD(wp)==BN_CLICKED) {
+            int id=LOWORD(wp);
+            if (id==IDOK) id=GetDlgCtrlID(GetFocus());
+            if (id==IDCANCEL || (p->recovery && (id==IDRETRY || id==1002 || id==1003)) ||
+                (!p->recovery && (id==IDNO || (id==IDYES && p->question)))) {
+                EndDialog(dialog,id);
+                return TRUE;
+            }
+        }
+        return FALSE;
     }
-    void warn(Text message) {
-        MessageBoxW(hwnd,message.c_str(),title,MB_OK|MB_ICONWARNING);
+    INT_PTR prompt(Text text,bool question,bool recovery=false) {
+        Prompt p{this,std::move(text),question,recovery};
+        return DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(recovery?103:102),
+                               hwnd,dialogProc,LPARAM(&p));
+    }
+    bool ask(Text message) { return prompt(message,true)==IDYES; }
+    void warn(Text message) { prompt(message,false); }
+
+    bool startup() {
+        draft=defaults();
+        palette();
+        for (;;) {
+            try {
+                saved=fs::exists(config)?load(config):defaults(true);
+                draft=saved;
+                return true;
+            } catch (...) {
+                auto choice=prompt(config.wstring(),false,true);
+                if (choice==IDRETRY) continue;
+                if (choice!=1002 && choice!=1003) return false;
+                try {
+                    Settings next=defaults();
+                    if (choice==1002) {
+                        auto file=chooseSettings(true);
+                        if (file.empty()) continue;
+                        next=load(file);
+                    }
+                    if (!ask(L"Back up the unreadable settings and replace them with "+
+                             Text(choice==1002?L"the selected export":L"default settings")+
+                             L"? MOP will restart in Dry Run.")) continue;
+                    recover(config,next);
+                } catch (...) {
+                    warn(L"Recovery failed. Check the export, file permissions and free space. The original settings were preserved.");
+                }
+            }
+        }
     }
     bool discard() {
         return saved==draft || ask(L"Discard unsaved settings?");
@@ -482,7 +673,7 @@ struct Window {
             return false;
         }
     }
-    void transfer(bool importing) {
+    fs::path chooseSettings(bool importing) {
         wchar_t name[32768]{};
         OPENFILENAMEW dlg{sizeof(dlg)};
         dlg.hwndOwner=hwnd;
@@ -491,8 +682,14 @@ struct Window {
         dlg.nMaxFile=32768;
         dlg.lpstrDefExt=L"settings";
         dlg.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_DONTADDTORECENT|(importing?OFN_FILEMUSTEXIST:0);
+        if (importing?GetOpenFileNameW(&dlg):GetSaveFileNameW(&dlg)) return name;
+        return {};
+    }
+    void transfer(bool importing) {
+        if (importing && !discard()) return;
+        auto name=chooseSettings(importing);
+        if (name.empty()) return;
         if (importing) {
-            if (!discard() || !GetOpenFileNameW(&dlg)) return;
             auto candidate=load(name);
             if (!ask(L"Preview imported preferences? Check all folders and executable paths before saving. Your current Dry Run mode will be preserved.")) return;
             candidate.values.at(L"dry")=saved.values.at(L"dry");
@@ -500,7 +697,6 @@ struct Window {
             index=0;
             notice=L"Imported for review. Save to apply.";
         } else {
-            if (!GetSaveFileNameW(&dlg)) return;
             if (upperExtension(name)!=L".SETTINGS" || identityConfig(name)) {
                 warn(L"Choose a new .settings file separate from startup settings.");
                 return;
@@ -524,6 +720,18 @@ struct Window {
     }
     void command(int id,int code,HWND control) {
         if (building) return;
+        if (id==RootList && code==LBN_SELCHANGE) {
+            int row=int(SendMessageW(control,LB_GETCURSEL,0,0));
+            if (row<0) return;
+            collect();
+            temporary=row==int(draft.sources.size()+draft.plex.size());
+            if (!temporary) {
+                source=row<int(draft.sources.size());
+                index=source?size_t(row):row-draft.sources.size();
+            }
+            refresh(RootList);
+            return;
+        }
         if (code==BN_CLICKED) collect();
         if (id>=FirstField && bindings.count(id)) {
             auto b=bindings.at(id);
@@ -539,7 +747,18 @@ struct Window {
                 *b.value=caption(control);
                 notice.clear();
                 labels.at(noticeIndex).text=saved==draft?L"Saved preferences":L"Unsaved changes";
-                InvalidateRect(hwnd,&labels.at(noticeIndex).rect,FALSE);
+                InvalidateRect(hwnd,nullptr,FALSE);
+                if (page==Preferences && tab==Encoder) SetTimer(hwnd,2,300,nullptr);
+                if (page==Preferences && tab==Locations) {
+                    if (id==FirstField) {
+                        auto list=GetDlgItem(hwnd,RootList);
+                        int row=selectedRow();
+                        SendMessageW(list,LB_DELETESTRING,row,0);
+                        SendMessageW(list,LB_INSERTSTRING,row,LPARAM(rowText(row).c_str()));
+                        SendMessageW(list,LB_SETCURSEL,row,0);
+                    }
+                    SetTimer(hwnd,1,250,nullptr);
+                }
             }
             return;
         }
@@ -557,13 +776,15 @@ struct Window {
             tab=id;
         } else switch (id) {
         case Light: case Dark: draft.values.at(L"dark")=id==Dark?L"1":L"0"; break;
-        case Sources: case Plex: source=id==Sources; index=0; break;
+
         case Global: case Hosts: hostView=id==Hosts; break;
-        case Add:
+        case Plex: case Add:
             if (tab==Limits) {
                 hostIndex=draft.hosts.size();
                 draft.hosts.push_back(hostDefaults());
             } else {
+                temporary=false;
+                source=id!=Plex;
                 index=roots().size();
                 roots().push_back(rootDefaults(source));
             }
@@ -618,7 +839,7 @@ struct Window {
         tray.uID=1;
         tray.uFlags=NIF_MESSAGE|NIF_TIP|NIF_ICON;
         tray.uCallbackMessage=trayMessage;
-        tray.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        tray.hIcon=appIcon();
         wcscpy_s(tray.szTip,L"MOP — Idle");
         if (Shell_NotifyIconW(NIM_ADD,&tray)) {
             inTray=true;
@@ -671,10 +892,37 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_SETTINGCHANGE: case WM_THEMECHANGED:
         if (!self->controls.empty()) { self->collect(); self->refresh(); }
         return 0;
+    case WM_MOUSEWHEEL: {
+        int bar=(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT)?SB_HORZ:SB_VERT;
+        self->scroll(bar,GetScrollPos(hwnd,bar)-GET_WHEEL_DELTA_WPARAM(wp)*self->px(48)/WHEEL_DELTA);
+        return 0;
+    }
+    case WM_HSCROLL: case WM_VSCROLL: {
+        if (lp) break;
+        int bar=msg==WM_HSCROLL?SB_HORZ:SB_VERT;
+        SCROLLINFO info{sizeof(info),SIF_ALL};
+        GetScrollInfo(hwnd,bar,&info);
+        int pos=info.nPos;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: pos-=self->px(24); break;
+        case SB_LINEDOWN: pos+=self->px(24); break;
+        case SB_PAGEUP: pos-=int(info.nPage); break;
+        case SB_PAGEDOWN: pos+=int(info.nPage); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: pos=info.nTrackPos; break;
+        case SB_TOP: pos=0; break;
+        case SB_BOTTOM: pos=info.nMax; break;
+        }
+        self->scroll(bar,pos);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp==1) { KillTimer(hwnd,1); self->updateChecks(); }
+        if (wp==2) { KillTimer(hwnd,2); self->updateTools(); }
+        return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: self->paint(); return 0;
     case WM_DRAWITEM: self->buttonPaint(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)); return TRUE;
-    case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC:
         SetTextColor(HDC(wp),self->colors[Ink]);
         SetBkColor(HDC(wp),self->colors[Surface]);
         return LRESULT(self->surface);
@@ -699,8 +947,7 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 int run(HINSTANCE instance,int show) {
     Window app;
     app.config=configPath(executable().parent_path(),appData());
-    app.saved=fs::exists(app.config)?load(app.config):defaults(true);
-    app.draft=app.saved;
+    if (!app.startup()) return 0;
     Text key=instanceName(app.saved.values.at(L"data"));
     HANDLE lock=CreateMutexW(nullptr,FALSE,key.c_str());
     if (!lock) return 1;
@@ -715,7 +962,7 @@ int run(HINSTANCE instance,int show) {
     wc.lpfnWndProc=dispatch;
     wc.hInstance=instance;
     wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    wc.hIcon=appIcon();
     wc.lpszClassName=windowClass;
     if (!RegisterClassW(&wc)) return 1;
     RECT area{};
@@ -735,10 +982,12 @@ int run(HINSTANCE instance,int show) {
             if (msg.wParam=='S' && app.page==Preferences) { app.command(Apply,0,nullptr); continue; }
             if (msg.wParam==VK_OEM_COMMA) { app.command(Preferences,0,nullptr); continue; }
         }
+        bool tabbing=msg.message==WM_KEYDOWN && msg.wParam==VK_TAB;
         if (!IsDialogMessageW(hwnd,&msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if (tabbing) app.reveal(GetFocus());
     }
     CloseHandle(lock);
     return 0;

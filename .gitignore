@@ -31,3 +31,6 @@
 /tests/*
 !/tests/settings_tests.cpp
 !/tests/window_tests.cpp
+!/src/mop.rc
+!/src/mop.ico
+!/tests/junction.ps1

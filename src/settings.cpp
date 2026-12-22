@@ -40,7 +40,7 @@ Text detect(const Text& name) {
         if (!dir.is_absolute() || dir.native().find(L"\\\\") == 0 ||
             GetDriveTypeW(dir.root_path().c_str()) != DRIVE_FIXED) continue;
         std::error_code ec;
-        if (fs::is_regular_file(dir / name, ec)) return (dir / name).wstring();
+        if (fs::is_regular_file(dir / name, ec) && toolStatus((dir/name).wstring())==L"Available") return (dir / name).wstring();
     }
     return {};
 }
@@ -48,7 +48,7 @@ Text upper(Text value) {
     CharUpperBuffW(value.data(), DWORD(value.size()));
     return value;
 }
-Text identity(Text path) {
+Text logical(Text path) {
     std::replace(path.begin(), path.end(), L'/', L'\\');
     if (path.size() > 2 && path[1] == L':') {
         wchar_t remote[32768]{};
@@ -59,6 +59,32 @@ Text identity(Text path) {
     path = fs::path(path).lexically_normal().wstring();
     while (!path.empty() && path.back() == L'\\') path.pop_back();
     return upper(path) + L"\\";
+}
+// Resolve local junctions at the nearest existing ancestor. Appending the
+// uncreated tail yields the same key before and after a directory appears.
+Text identity(const Text& input) {
+    Text key=logical(input);
+    fs::path path(input);
+    path=path.lexically_normal();
+    if (key.rfind(L"\\",0)==0 || GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED)
+        return key;
+    fs::path tail;
+    while (!path.empty()) {
+        HANDLE h=CreateFileW(path.c_str(),0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                             nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+        if (h!=INVALID_HANDLE_VALUE) {
+            Text resolved(32768,0);
+            DWORD n=GetFinalPathNameByHandleW(h,resolved.data(),DWORD(resolved.size()),VOLUME_NAME_GUID);
+            CloseHandle(h);
+            if (!n || n>=resolved.size()) return key;
+            resolved.resize(n);
+            return logical((fs::path(resolved)/tail).wstring());
+        }
+        if (path==path.root_path()) break;
+        tail=path.filename()/tail;
+        path=path.parent_path();
+    }
+    return key;
 }
 bool isPath(Text path) {
     if (path.empty() || path.size() >= 32767) return false;
@@ -93,6 +119,18 @@ bool sameKeys(const Fields& a, const Fields& b) {
 }
 }
 
+Text toolStatus(const Text& value, const Text& expected) {
+    if (value.empty()) return L"No path set";
+    if (!isPath(value)) return L"Invalid path";
+    fs::path path(value);
+    if (logical(value).front()==L'\\' || GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED)
+        return L"Not checked (non-local)";
+    DWORD type=0;
+    if (GetBinaryTypeW(path.c_str(),&type) && (type==SCS_32BIT_BINARY || type==SCS_64BIT_BINARY))
+        return !expected.empty() && upper(path.filename().wstring())!=upper(expected+L".exe")
+            ? L"Check filename" : L"Available";
+    return L"Missing or invalid";
+}
 fs::path appData() { return fs::path(folder(FOLDERID_RoamingAppData)) / L"MediaOrganizer"; }
 fs::path executable() {
     Text name(32768,0);
@@ -120,7 +158,7 @@ Settings defaults(bool detectTools) {
     Settings s;
     s.values = {
         {L"dark",L"0"},{L"dry",L"1"},{L"tray",L"0"},{L"notify",L"0"},
-        {L"data",appData().wstring()},{L"backup",L""},{L"exclude",L""},
+        {L"temporary",L""},{L"data",appData().wstring()},{L"backup",L""},{L"exclude",L""},
         {L"scans",L"1"},{L"hours",L""},{L"peak",L"0"},
         {L"stable",L"10"},{L"retry",L"5"},{L"cpu",L"100"},{L"bandwidth",L"0"},
         {L"accept",L"95"},{L"recommend",L"80"},{L"candidate",L"50"},
@@ -174,6 +212,21 @@ Text validate(const Settings& s) {
         if (!v.at(k).empty() && (!isPath(v.at(k)) || upper(fs::path(v.at(k)).extension())!=L".EXE"))
             return Text(k)+L" needs a full executable path or a blank field.";
     if (!isPath(v.at(L"data"))) return L"Enter a full Data Folder path.";
+    if (!validHours(v.at(L"hours"))) return L"Use distinct hours such as 08-18.";
+    std::set<Text> hosts;
+    for (auto& host:s.hosts) {
+        if (!sameKeys(host,hostDefaults())) return L"Invalid host fields.";
+        auto name=upper(host.at(L"host"));
+        if (name.empty() || name.find_first_of(L" \\/@")!=Text::npos || !hosts.insert(name).second)
+            return L"Enter a unique computer name or NAS address without a share path.";
+        if (!validHours(host.at(L"hours")) || number(host.at(L"scans"))<1 ||
+            number(host.at(L"limit"))<0 || number(host.at(L"peak"))<0)
+            return L"Check the host scan count, bandwidth and override hours.";
+    }
+    return locationIssue(s);
+}
+Text locationIssue(const Settings& s) {
+    const auto& v=s.values;
     std::vector<std::pair<Text,Text>> paths;
     for (auto k : {L"data",L"TV",L"Movie",L"Encode",L"Quarantine",L"backup"})
         if (!v.at(k).empty()) paths.emplace_back(k,v.at(k));
@@ -187,45 +240,29 @@ Text validate(const Settings& s) {
             paths.emplace_back(source?L"Source":L"Plex",f.at(L"path"));
         }
     }
-    if (!validHours(v.at(L"hours"))) return L"Use distinct hours such as 08-18.";
-    std::set<Text> hosts;
-    for (auto& host:s.hosts) {
-        if (!sameKeys(host,hostDefaults())) return L"Invalid host fields.";
-        auto name=upper(host.at(L"host"));
-        if (name.empty() || name.find_first_of(L" \\/@")!=Text::npos || !hosts.insert(name).second)
-            return L"Enter a unique computer name or NAS address without a share path.";
-        if (!validHours(host.at(L"hours")) || number(host.at(L"scans"))<1 ||
-            number(host.at(L"limit"))<0 || number(host.at(L"peak"))<0)
-            return L"Check the host scan count, bandwidth and override hours.";
-    }
-    std::map<Text,Text> seen;
-    for (auto& [role,path] : paths) {
-        if (!isPath(path)) return role+L" needs a valid absolute drive or UNC path.";
-        auto id = identity(path);
-        for (auto& [other,label] : seen) {
-            if (role==L"backup" && label==L"data" && id!=other && id.find(other)==0) continue;
-            if (id.find(other)==0 || other.find(id)==0)
-                return role+L" overlaps "+label+L". Choose separate folders.";
+    if (!v.at(L"temporary").empty()) paths.emplace_back(L"Temporary work",v.at(L"temporary"));
+    // Check both the typed hierarchy and its resolved target. A junction
+    // inside a source must not hide a destination behind a different name.
+    for (bool resolve : {false,true}) {
+        std::map<Text,Text> seen;
+        for (auto& [role,path] : paths) {
+            if (!isPath(path)) return role+L" needs a valid absolute drive or UNC path.";
+            Text id=resolve?identity(path):logical(path);
+            for (auto& [other,label] : seen) {
+                bool nested=id!=other && id.find(other)==0;
+                if (nested && ((role==L"backup" && label==L"data") ||
+                               (role==L"Temporary work" && label==L"Source"))) continue;
+                if (id.find(other)==0 || other.find(id)==0)
+                    return role+L" overlaps "+label+L". Choose separate folders.";
+            }
+            seen[id]=role;
         }
-        seen[id]=role;
     }
     return {};
 }
 
 Text instanceName(const Text& data) {
     Text key=identity(data);
-    // Do not open network folders while acquiring a session lock.
-    if (key.rfind(L"\\",0)==0 || GetDriveTypeW(fs::path(data).root_path().c_str())!=DRIVE_FIXED)
-        return L"Local\\MOP-remote-"+std::to_wstring(std::hash<Text>{}(key));
-    HANDLE h=CreateFileW(data.c_str(),0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-                         nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
-    if (h!=INVALID_HANDLE_VALUE) {
-        BY_HANDLE_FILE_INFORMATION info{};
-        if (GetFileInformationByHandle(h,&info))
-            key=std::to_wstring(info.dwVolumeSerialNumber)+L"-"+std::to_wstring(info.nFileIndexHigh)
-                +L"-"+std::to_wstring(info.nFileIndexLow);
-        CloseHandle(h);
-    }
     // Keep directory names out of the session object namespace.
     unsigned long long hash=14695981039346656037ull;
     for (auto c:key) hash=(hash^c)*1099511628211ull;
@@ -242,11 +279,14 @@ Settings load(const fs::path& path) {
     require(bool(in.read(reinterpret_cast<char*>(raw.data()),std::streamsize(bytes))));
     std::wistringstream lines(raw);
     Text line;
-    require(bool(std::getline(lines,line)) && line==L"\uFEFFMOP 1");
+    require(bool(std::getline(lines,line)));
+    const bool legacy=line==L"\uFEFFMOP 1";
+    require(legacy || line==L"\uFEFFMOP 2");
     Settings s;
     Fields* fields=&s.values;
     while (std::getline(lines,line)) {
         if (line==L"END") {
+            if (legacy) require(s.values.emplace(L"temporary",L"").second);
             require(lines.peek()==WEOF && validate(s).empty());
             return s;
         }
@@ -263,7 +303,7 @@ Settings load(const fs::path& path) {
 }
 void save(const fs::path& path, const Settings& s, bool replace) {
     require(validate(s).empty());
-    Text raw=L"\uFEFFMOP 1\n";
+    Text raw=L"\uFEFFMOP 2\n";
     auto write=[&](const Fields& fields) {
         for (auto& [key,value] : fields) raw+=key+L"="+value+L"\n";
     };
@@ -285,5 +325,17 @@ void save(const fs::path& path, const Settings& s, bool replace) {
         DeleteFileW(tmp.c_str());
         throw std::runtime_error("Cannot save settings");
     }
+}
+
+// Called only after the user chooses a recovery action. Preserve the
+// exact original and never overwrite an earlier recovery copy.
+void recover(const fs::path& config, Settings settings) {
+    settings.values.at(L"dry")=L"1";
+    require(validate(settings).empty());
+    auto backup=config;
+    backup+=L".bak";
+    if (fs::exists(backup)) backup+=temporary(config.parent_path()).stem().wstring();
+    require(CopyFileW(config.c_str(),backup.c_str(),TRUE)!=0);
+    save(config,settings,true);
 }
 }

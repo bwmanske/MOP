@@ -259,3 +259,7 @@ Keep AGENTS.md at the repository root and project documents under docs. The late
 ## Phase 1 authorization
 
 The user approved WORK_FLOWS.md and all seven screen mockups. Phase 1 covers the native application foundation, main window, Light and Dark themes, and settings. Use a feature branch and isolated tests. Phase 2 requires explicit user approval. No production access is authorized.
+
+### Phase 1 corrective review
+
+The user approved correcting the three pre-merge findings and six interface and recovery improvements on the Phase 1 branch. Resolve directory aliases and keep the session lock stable when the data folder appears. Show Source, Plex and temporary work together with safety checks. Preserve readable text and themed prompts, distinguish tool availability from path configuration, provide settings recovery and embed a dedicated application icon. Phase 2 and merging remain on hold.

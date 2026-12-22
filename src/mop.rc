@@ -1,0 +1,26 @@
+#include <windows.h>
+101 ICON "mop.ico"
+
+102 DIALOGEX 0,0,310,128
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "MOP"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "", 1001, 14, 12, 282, 74, SS_NOPREFIX
+    CONTROL "No", IDNO, "Button", BS_OWNERDRAW | WS_TABSTOP, 221, 96, 75, 22
+    CONTROL "Yes", IDYES, "Button", BS_OWNERDRAW | WS_TABSTOP, 139, 96, 75, 22
+END
+
+103 DIALOGEX 0,0,348,168
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "MOP - Settings recovery"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "MOP could not read or validate your startup settings.", -1,14,12,320,19
+    EDITTEXT 1001,14,34,320,18,ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "Retry after correcting the file or its permissions. You can also restore a settings export or use defaults. Both options preserve the original beside this file as a .bak copy and start in Dry Run.",-1,14,63,320,57
+    CONTROL "Exit", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 275,132,59,23
+    CONTROL "Retry", IDRETRY, "Button", BS_OWNERDRAW | WS_TABSTOP, 14,132,58,23
+    CONTROL "Restore export...", 1002, "Button", BS_OWNERDRAW | WS_TABSTOP, 79,132,94,23
+    CONTROL "Use defaults", 1003, "Button", BS_OWNERDRAW | WS_TABSTOP, 180,132,88,23
+END
