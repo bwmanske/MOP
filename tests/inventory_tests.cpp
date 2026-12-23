@@ -49,6 +49,17 @@ int main() try {
         db.open();
         db.remember(decision);
     }
+    auto previous=[&] {
+        query(dbFile,"DROP TABLE candidates;DROP TABLE title_cache;DROP TABLE title_work;"
+                     "DROP TABLE provider_health;PRAGMA user_version=3;");
+    };
+    previous();
+    {
+        Storage prior(s);
+        prior.open();
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==4);
+    }
+    previous();
     // Upgrade a previous scan database with a real decision still present.
     query(dbFile,"DROP TABLE scan_history;DROP TABLE scan_details;DROP TABLE scan_progress;DROP TABLE file_state;"
                  "DROP INDEX digest_lookup;PRAGMA user_version=2;");
@@ -56,9 +67,10 @@ int main() try {
         Storage prior(s);
         prior.open();
         CHECK(prior.decisions().at(0)==decision);
-        CHECK(query(dbFile,"PRAGMA user_version")==3);
+        CHECK(query(dbFile,"PRAGMA user_version")==4);
     }
     // Recreate the exact version 1 structure, including the existing decision.
+    previous();
     query(dbFile,"DROP TABLE scan_history;DROP TABLE scan_details;DROP TABLE scan_progress;DROP TABLE file_state;DROP INDEX digest_lookup;"
                  "DROP TABLE sightings;DROP TABLE checkpoints;DROP TABLE scans;"
                  "DROP INDEX revision_file;PRAGMA user_version=1;");
@@ -80,7 +92,7 @@ int main() try {
         CHECK(retry.total==1 && summary(db,L"Plex").status==L"Complete");
         CHECK(!db.scanDue(s,now+600));
     }
-    CHECK(query(dbFile,"PRAGMA user_version")==3);
+    CHECK(query(dbFile,"PRAGMA user_version")==4);
     {
         Storage db(s);
         db.open();

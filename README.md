@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phase 1 implements the native Windows shell and settings. The [approved workflows](docs/WORK_FLOWS.md) show the longer-term product. Phase 2 adds SQLite storage, recovery and activity logging. Phase 3 is on hold. No production release is available.
+Phases 1 and 2 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging and read-only inventory scanning. Phase 3 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -59,7 +59,18 @@ Use an isolated Data Folder and synthetic Source, Plex and Quarantine folders. O
 - In **Settings → Locations**, select a Source or Plex entry. In **Scanning**, set its interval in minutes. Zero disables scheduling. Use 1440 for daily and 10080 for weekly. A newly scheduled root with no history is due immediately. MOP checks at startup and about every 15 seconds while open. Missed intervals coalesce into one scan per root. The retry interval applies to unavailable roots and access failures. Skipped links alone never trigger an automatic retry. If a root resolves to a different location, restore the original mapping and scan again. Quarantine is available for manual scans.
 - Separate global and per-root exclusions with semicolons. Use folder names, relative paths, extensions or patterns with `*` and `?`. Temporary work is excluded. Reparse points are skipped. An observed file change restarts the waiting interval even if the modification date is old. An older file still needs download and integrity checks. An unavailable or incomplete root never establishes absence. Missing candidates are retained for review.
 - **Limits** controls scan worker concurrency, CPU pacing and network read budgets. Zero bandwidth means unlimited. Different global and per-host limits can apply during selected hours, including overnight. MOP paces read requests and estimates metadata traffic. Actual network traffic also includes operating system and protocol overhead.
-- This phase inventories files and checks content for identity. Identification, duplicate analysis, recoverable byte estimates and continuous monitoring remain inactive. The CSV marks unavailable analysis explicitly.
+- Scans queue eligible videos for title review. Duplicate analysis, recoverable byte estimates and continuous monitoring remain inactive.
+
+## Review Phase 3
+
+1. Use isolated synthetic locations. Scan a Source or Plex folder in **Library**. Only stable, hashed videos from complete passes enter the review queue. After upgrading an older database, run a scan to populate the queue.
+2. Open **Review** or **Library → Identify titles**. **Identify pending** processes the queue. Cached results work offline. A cache miss can contact TMDB for a movie or TheTVDB for a series. **Stop lookups** retains completed decisions and leaves unfinished work pending.
+3. **Search** refreshes one file. Enter a title with an optional year or a numeric provider ID prefixed with `#`. A blank search uses the parsed name. Use **Previous** and **Next** to inspect alternatives. **Load poster** requests available artwork. **Confirm title** records a User Verified decision. **Rejected** opens previously rejected candidates for the current search. Choose **Reconsider** to restore one.
+4. Use **Settings → Services** to inspect credential presence and provider test results. Tests in the development suite use simulated responses. Do not enter keys in the search box, configuration or source files. Dry Run allows metadata requests and local database updates. It leaves the media unchanged.
+
+Use `tmdb#123` or `tvdb#123` to choose the provider explicitly when the inferred media type is incorrect. Confirm the returned match to save a correction. TheTVDB series lookup alone cannot verify missing episode numbers.
+
+Confidence scores are provisional. Production acceptance still requires representative validation. Duplicate comparison remains deferred. Keep the database, backups, exports and test artifacts private.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

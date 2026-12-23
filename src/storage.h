@@ -1,5 +1,6 @@
 #pragma once
 #include "scan.h"
+#include "identity.h"
 #include <atomic>
 #include <ctime>
 #include <functional>
@@ -31,6 +32,7 @@ struct ScanControl {
 struct ScanSummary {
     Text role,path,status;
     long long examined=0,added=0,modified=0,missing=0,deferred=0,errors=0,elapsed=0;
+    long long pending=0,unidentified=0;
 };
 struct InventoryItem {
     Text path;
@@ -68,6 +70,18 @@ public:
     std::vector<Text> scanReview(const ScanRoot&,const Text& category,int offset,int limit,
                                  const Text& search=L"") const;
     void exportSummary(const fs::path&) const;
+    TitleReview title(long long file,const Settings&) const;
+    long long nextTitle(long long from,bool backwards,const Text& filter) const;
+    int identify(const Settings&,const Provider&,long long file=0,const Text& search={},
+                 const Canceled& stop={});
+    void decide(const TitleReview&,Choice,int index=-1);
+    std::vector<TitleReview> seriesMatches(const TitleReview&) const;
+    void applySeries(const TitleReview&,const std::vector<TitleReview>&);
+    Text titleCounts() const;
+    void titleSettings(const Settings&);
+    Text providerHealth(bool tv) const;
+    void recordProvider(bool tv,bool success);
+    void updateTitles(const Settings&);
     void remember(const Decision&);
     std::vector<Decision> decisions() const;
     void exportDecisions(const fs::path&) const;

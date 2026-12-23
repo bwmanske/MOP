@@ -43,3 +43,7 @@
 !/tests/scan_tests.cpp
 !/tests/inventory_tests.cpp
 !/tests/scan_review_tests.cpp
+!/src/identity.h
+!/src/identity.cpp
+!/src/provider.cpp
+!/tests/identity_tests.cpp

@@ -340,6 +340,7 @@ void testScanUi(const fs::path& exe) {
     }
     auto film=source/L"Épisode.mkv";
     std::ofstream(film)<<"unchanged";
+    fs::last_write_time(film,fs::file_time_type::clock::now()-std::chrono::hours(1));
     auto stamp=fs::last_write_time(film);
     save(config,s,true);
     auto checkFile=[&](HWND h,const Text& expected) {
@@ -356,8 +357,23 @@ void testScanUi(const fs::path& exe) {
         click(h,385);
         checkFile(h,film.filename().wstring());
         checkBanner(h,true);
+        click(h,102);
+        CHECK(controlText(h,432)==film.wstring());
+        CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        click(h,420);
+        for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
+        CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
+    }
+    {
+        Storage db(s); db.open();
+        CHECK(db.identify(s,[](const Lookup& request) {
+            Candidate c;
+            c.provider=L"TMDB"; c.title=request.query; c.id=L"12"; c.year=L"2007";
+            c.synopsis=L"Synthetic description";
+            return Matches{{c},{}};
+        })==1);
     }
     auto another=source/L"Another.mp4";
     std::ofstream(another)<<"added";
@@ -398,6 +414,16 @@ void testScanUi(const fs::path& exe) {
         CHECK(controlText(h,472)==L"Not scanned" && !GetDlgItem(h,473));
         click(h,386);
         CHECK(controlText(h,472)==counts);
+        click(h,440);
+        CHECK(controlText(h,434).find(L"Épisode")!=Text::npos);
+        CHECK(controlText(h,436)==L"Synthetic description");
+        click(h,427);
+        CHECK(!GetDlgItem(h,434));
+        click(h,437);
+        CHECK(controlText(h,434).find(L"Épisode")!=Text::npos);
+        click(h,427);
+        click(h,428);
+        CHECK(controlText(h,433).find(L"Deferred")!=Text::npos);
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }

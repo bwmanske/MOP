@@ -1,0 +1,50 @@
+#pragma once
+#include "settings.h"
+#include <functional>
+
+namespace mop {
+struct Evidence {
+    Text filename,title,year,edition,episodeTitle;
+    int season=-1;
+    std::vector<int> episodes;
+    bool ambiguous=false;
+    bool tv() const { return season>=0; }
+    Text numbering() const;
+};
+struct Candidate {
+    Text provider,id,title,year,synopsis,poster,alias,episodes;
+    bool complete=false;
+    int score=0;
+    Text reason;
+    bool conflict=false,rejected=false;
+};
+struct Lookup {
+    Evidence evidence;
+    Text query,year,id;
+    bool testConnection=false;
+    Text key() const;
+};
+struct Matches {
+    std::vector<Candidate> items;
+    Text error;
+};
+struct TitleReview {
+    long long file=0,revision=0;
+    Text path,key,digest,status,reason,verified,provider,providerId;
+    Evidence evidence;
+    std::vector<Candidate> items;
+};
+enum class Choice { Confirm, Reject, Defer, Reconsider };
+bool videoName(const fs::path&);
+Evidence parseTitle(const fs::path&);
+Lookup requestFor(const Evidence&,const Text& search={});
+void assess(TitleReview&,const Settings&);
+using Provider=std::function<Matches(const Lookup&)>;
+struct Response { unsigned status=0; Text body; unsigned retryAfter=0; };
+using Request=std::function<Response(const Text& host,const Text& path,const Text& headers,const Text& body)>;
+using Wait=std::function<bool(unsigned seconds)>;
+Provider metadataProvider(Request,Text movieKey,Text tvKey,Wait);
+Provider onlineProvider(Wait);
+Text posterPath(const Candidate&);
+std::vector<unsigned char> posterPixels(const Candidate&);
+}

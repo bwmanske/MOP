@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Desktop scanning, inventory persistence, scheduling and scan recovery are authorized within Phase 2. Phase 3 and production access remain on hold.
+**Phase**  Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -113,6 +113,18 @@ Checkpoint successful subtrees. A disconnected, unreadable or excluded subtree c
 Check integrity at startup. Use consistent database snapshots for daily changed-data backups. Verify a new snapshot before rotating the seven automatic copies. Keep manual backups outside rotation. On corruption, offer recovery from a verified copy or a user-approved rebuild. Preserve settings. After rebuild, offer import of corrections and review conflicts. Reconcile any restored queue with current files before execution.
 
 ## 5. Identification and comparison
+
+### Phase 3 implementation
+
+SQLite schema 4 adds a review queue, normalized provider candidates, query cache and provider health. The scanner queues stable, hashed Source and Plex videos after move reconciliation. Review requires a complete current pass and matching root, exclusions and stability rules. Removed or unavailable roots and Quarantine cannot initiate title requests. Changing those rules requires a new complete scan.
+
+Inventory and title lookup are separate actions. The worker checks the cache before making a request. The key includes media type, parsed title, year, numbering and any direct provider ID. Refreshing an individual file bypasses the cache. Successful responses are reduced to candidate fields. A write transaction never spans network access. Cached results commit in groups of up to 64. Provider errors leave unresolved work pending. The application uses the Windows HTTPS client and JSON projection, rejects redirects and loads artwork from provider image hosts on request.
+
+Review decisions use the existing decision export and conflict review mechanism. The initial digest and physical identity anchor a decision to a file. Confirmed moves preserve that key. Rejections also include the current digest and provider record. A replacement receives independent work. Confirmed decisions take precedence over later searches. Applying a series correction requires explicit approval for each eligible episode and revalidation before saving.
+
+The provisional evidence score uses 75 points for an exact title, 65 for a matching alternate or 35 for a different provider suggestion. Add 20 for matching years and 10 for confirmed aired numbering, capped at 100. A matching name and year are required for automatic acceptance. Ambiguity, contradictory dates and unresolved or conflicting episode evidence require review. These bands need calibration against independent representative examples before production use.
+
+### Product design and deferred comparison
 
 **Initial discovery.** Stream relative names, sizes and last-write timestamps from configured Source, Plex and Quarantine roots without reading file contents. Exclude temporary work, apply global and local rules, skip reparse points and distinguish incomplete, canceled and unavailable roots. Age alone does not prove download completion. No observation or absence authorizes a filesystem change.
 

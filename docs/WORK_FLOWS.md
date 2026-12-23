@@ -1,6 +1,6 @@
 # MOP — Workflows and screen mockups
 
-**Approved workflows and mockups • Phase 2 storage review**
+**Approved workflows and mockups • Phase 3 identification review**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
@@ -68,6 +68,8 @@ In live mode, completed and stable downloads qualify for automatic removal of NZ
 ### When a title is uncertain
 
 Open **Identify titles**. Check candidate posters, years, summaries and the reason for uncertainty. Search by title and year, enter a provider ID or defer the item. A manual confirmation becomes **User Verified**. For a series correction, inspect the affected episodes before extending it to them. A conflicting identification always requires review.
+
+In Phase 3, select **Review → Identify pending** after scanning. **Filter** cycles through pending, unidentified and other review states. Use **Previous file** and **Next file** to move through the selected group. Use **Search** with a title, optional year or `#` and a numeric provider ID. **Load poster** retrieves available artwork. **Reject** suppresses a candidate for the unchanged video. Open **Rejected** and select **Reconsider** to restore it. **Defer** saves the item for later review. **Review series** offers other eligible episodes one at a time after a series confirmation. Duplicate comparison remains deferred.
 
 ## Screen 3. Season review
 
@@ -169,4 +171,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 is approved and Phase 2 is authorized. Phase 3 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 requires separate approval.

@@ -5,6 +5,7 @@
 #include <shobjidl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <roapi.h>
 #include <algorithm>
 
 using namespace mop;
@@ -23,6 +24,9 @@ enum Command {
     Actual, Simulated, Csv, Clean, Older, Newer, Maintenance,
     StartScan=380, FullScan, ResumeScan, PauseScan, PrevRoot, NextRoot, PrevFiles, NextFiles, SummaryCsv, Scheduled,
     FilesView=400,MissingView,ErrorsView,HistoryView,DetailsView,PathsView,FindPath,SearchTerm,
+    Identify=420, LookupTitle, PrevTitle, NextTitle, PrevMatch, NextMatch, ConfirmTitle,
+    RejectTitle, DeferTitle, FilterTitle, StopTitles, SearchTitle, TitlePath, TitleStatus,
+    MatchName, MatchReason, Synopsis, ShowRejected, SeriesTitles, Poster, TitleSummary, TestMovie, TestTv,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -187,6 +191,15 @@ struct Window {
         SetViewportOrgEx(dc,-xOffset,-yOffset,nullptr);
         for (auto& b:boxes) fill(dc,b.rect,b.color);
         for (auto& l:labels) draw(dc,l.rect,l.text,l.font,l.color);
+        if (showPoster && !busy() && !pixels.empty()) {
+            BITMAPINFO bitmap{};
+            bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+            bitmap.bmiHeader.biWidth=120;
+            bitmap.bmiHeader.biHeight=-180;
+            bitmap.bmiHeader.biPlanes=1;
+            bitmap.bmiHeader.biBitCount=32;
+            StretchDIBits(dc,px(218),px(311),px(106),px(159),0,0,120,180,pixels.data(),&bitmap,DIB_RGB_COLORS,SRCCOPY);
+        }
         EndPaint(hwnd,&ps);
     }
     // The mode banner and action are siblings above the scrollable controls.
@@ -369,6 +382,7 @@ struct Window {
 
     static Text operation(int id) {
         switch (id) {
+        case Identify: case LookupTitle: return L"Title identification";
         case BackupDb: return L"Manual backup";
         case RestoreDb: return L"Database restore";
         case RebuildDb: return L"Database rebuild";
@@ -568,6 +582,177 @@ struct Window {
         }
     }
 
+    TitleReview reviewed;
+    Text searchTitle;
+    int matchIndex=0,filterIndex=0;
+    bool rejectedView=false;
+    std::atomic<bool> stopTitles{false};
+    Provider provider;
+    bool showPoster=false;
+    Text posterKey;
+    std::vector<unsigned char> pixels;
+    const wchar_t* titleFilter() const {
+        static const wchar_t* filters[]={L"",L"Pending",L"Unidentified",L"Review required",
+            L"Recommended",L"Candidates",L"Deferred",L"User Verified",L"Accepted"};
+        return filters[filterIndex];
+    }
+    void resetTitle(long long id) {
+        reviewed={}; reviewed.file=id;
+        searchTitle.clear(); matchIndex=0; rejectedView=false;
+    }
+    void titlePage() {
+        label(202,62,320,L"Identify titles",Heading,Ink,43);
+        if (!available()) {
+            label(206,153,w-255,storageStatus,Bold);
+            if (running==Identify) child(StopTitles,L"Stop lookups",206,207,160,36);
+            return;
+        }
+        try {
+            const int left=202,width=w-232;
+            child(FilterTitle,filterIndex?L"Filter   /   "+Text(titleFilter()):L"Filter   /   All",w-666,68,202,35);
+            child(PrevTitle,L"Previous file",w-455,68,118,35);
+            child(NextTitle,L"Next file",w-328,68,110,35);
+            child(Identify,L"Identify pending",w-209,68,179,35);
+            label(left,109,width,storage->titleCounts(),Bold,Muted);
+            if (reviewed.file) reviewed=storage->title(reviewed.file,saved);
+            if (!reviewed.file) {
+                resetTitle(storage->nextTitle(0,false,titleFilter()));
+                if (reviewed.file) reviewed=storage->title(reviewed.file,saved);
+            }
+            if (!reviewed.file) {
+                box(left,154,width,124);
+                label(224,171,width-40,filterIndex?L"No titles in this filter":L"No stable videos to review",Bold);
+                label(224,209,width-40,filterIndex?L"Change the filter to see other titles.":
+                      L"Scan a Source or Plex folder in Library after files have stopped changing.");
+                return;
+            }
+            auto read=[&](int id,const Text& text,int x,int y,int span) {
+                auto field=child(id,text,x,y,span,29,true);
+                SendMessageW(field,EM_SETREADONLY,TRUE,0);
+            };
+            auto& e=reviewed.evidence;
+            read(TitlePath,reviewed.path,left,146,width);
+            auto description=reviewed.status+L"   ·   "+(reviewed.verified.empty()?e.title:reviewed.verified)+
+                L"   "+e.year+L"   "+e.numbering()+L"   "+e.edition;
+            if (!reviewed.verified.empty()) description+=L"   "+reviewed.provider+L" #"+reviewed.providerId;
+            read(TitleStatus,description,left,184,width);
+            label(left,218,width,e.tv()?L"TheTVDB   /   Search series and optional year, or enter #series ID":
+                                          L"TMDB   /   Search movie and optional year, or enter #movie ID",Bold);
+            auto field=child(SearchTitle,searchTitle,left,247,width-278,32,true);
+            SendMessageW(field,EM_SETCUEBANNER,TRUE,LPARAM(L"Leave blank to refresh the parsed title"));
+            child(LookupTitle,L"Search",w-296,246,106,34);
+            child(ShowRejected,rejectedView?L"Suggestions":L"Rejected",w-180,246,150,34);
+            box(left,294,width,248);
+            if (matchIndex<0 || matchIndex>=int(reviewed.items.size()) ||
+                reviewed.items[matchIndex].rejected!=rejectedView) {
+                matchIndex=0;
+                while (matchIndex<int(reviewed.items.size()) && reviewed.items[matchIndex].rejected!=rejectedView)
+                    ++matchIndex;
+            }
+            if (matchIndex<int(reviewed.items.size())) {
+                auto& c=reviewed.items[matchIndex];
+                auto summary=c.provider+L" #"+c.id+L"   ·   "+c.title+L"   "+c.year;
+                if (reviewed.verified.empty()) summary+=L"   ·   "+std::to_wstring(c.score)+L"%";
+                bool art=!posterPath(c).empty();
+                int inset=art?124:0;
+                showPoster=art && posterKey==c.poster && !pixels.empty();
+                if (art && !showPoster) child(Poster,L"Load poster",218,320,108,93);
+                read(MatchName,summary,218+inset,307,width-306-inset);
+                child(PrevMatch,L"Previous",w-295,305,116,33);
+                child(NextMatch,L"Next",w-170,305,120,33);
+                read(MatchReason,c.reason+L"   "+reviewed.reason,218+inset,346,width-35-inset);
+                auto notes=c.episodes+(c.episodes.empty()?L"":L"\r\n")+c.synopsis;
+                auto area=CreateWindowExW(0,L"EDIT",notes.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|
+                    ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,px(218+inset),px(387),px(width-34-inset),px(92),
+                    hwnd,HMENU(INT_PTR(Synopsis)),nullptr,nullptr);
+                controls.push_back(area);
+                SendMessageW(area,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
+                if (!rejectedView) child(ConfirmTitle,L"Confirm title",218,491,146,35);
+                child(RejectTitle,rejectedView?L"Reconsider":L"Reject",378,491,134,35);
+                if (reviewed.provider==L"TheTVDB") child(SeriesTitles,L"Review series",528,491,152,35);
+            } else {
+                label(222,323,width-44,rejectedView?L"No rejected matches for this search":
+                    reviewed.reason.empty()?L"No suggestions yet":reviewed.reason,Bold);
+                label(222,370,width-44,L"Search by title or provider ID, or identify pending videos together.",Body,Muted);
+            }
+            if (reviewed.verified.empty()) child(DeferTitle,L"Defer",left,557,118,34);
+            label(336,560,w-377,notice.empty()?storageStatus:notice,Body,Muted);
+            label(left,606,width,L"Lookups send title, year and episode numbers to the provider. Media stays unchanged.",Body,Muted);
+        } catch (...) { label(205,151,w-252,L"Cannot read titles. Check the inventory and scan again.",Bold,Warning); }
+    }
+    void titleAction(int id) {
+        if (id==StopTitles) { stopTitles=true; return; }
+        if (!available()) return;
+        try {
+            if (id==TitleSummary) { page=Review; filterIndex=0; resetTitle(0); }
+            else if (id==FilterTitle) { filterIndex=(filterIndex+1)%9; resetTitle(0); }
+            else if (id==PrevTitle || id==NextTitle) {
+                auto next=storage->nextTitle(reviewed.file,id==PrevTitle,titleFilter());
+                resetTitle(next?next:storage->nextTitle(0,id==PrevTitle,titleFilter()));
+            } else if (id==ShowRejected) { rejectedView=!rejectedView; matchIndex=0; }
+            else if (id==PrevMatch || id==NextMatch) {
+                int n=int(reviewed.items.size());
+                for (int i=0;i<n;++i) {
+                    matchIndex=(matchIndex+(id==PrevMatch?n-1:1))%n;
+                    if (reviewed.items[matchIndex].rejected==rejectedView) break;
+                }
+            } else if (id==Identify || id==LookupTitle || id==TestMovie || id==TestTv || id==Poster) {
+                if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database() ||
+                    !locationIssue(saved).empty()) { warn(L"Check saved locations and restart first."); return; }
+                auto target=id==LookupTitle?reviewed.file:0;
+                auto artwork=id==Poster?reviewed.items.at(matchIndex):Candidate{};
+                auto term=target?searchTitle:Text{};
+                stopTitles=false;
+                if (!provider) provider=onlineProvider([this](unsigned seconds) {
+                    auto until=GetTickCount64()+1000ull*seconds;
+                    while (!stopTitles && GetTickCount64()<until) Sleep(100);
+                    return !stopTitles;
+                });
+                if (id!=Poster) { matchIndex=0; rejectedView=false; }
+                task=std::async(std::launch::async,[this,settings=saved,target,term,id,artwork]() -> Text {
+                    if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) throw StorageError{L"Cannot start metadata services."};
+                    struct Apartment { ~Apartment(){RoUninitialize();} } apartment;
+                    if (id==Poster) {
+                        pixels=posterPixels(artwork);
+                        posterKey=artwork.poster;
+                        return pixels.empty()?L"Poster unavailable":L"Poster loaded";
+                    }
+                    if (id==TestMovie || id==TestTv) {
+                        Lookup test; test.testConnection=true;
+                        if (id==TestTv) test.evidence.season=0;
+                        auto result=provider(test);
+                        storage->recordProvider(test.evidence.tv(),result.error.empty());
+                        if (!result.error.empty()) throw StorageError{result.error};
+                        return id==TestTv?L"TheTVDB connected":L"TMDB connected";
+                    }
+                    int n=storage->identify(settings,provider,target,term,[this]{return stopTitles.load();});
+                    return Text(stopTitles?L"Stopped after ":L"Checked ")+std::to_wstring(n)+L" videos. See Review for results.";
+                });
+                running=Identify;
+                storageStatus=L"Looking up titles. Unfinished items stay pending.";
+                SetTimer(hwnd,4,200,nullptr);
+            } else if (id==SeriesTitles) {
+                auto matches=storage->seriesMatches(reviewed);
+                if (matches.empty()) { warn(L"No other unverified episodes have consistent matching evidence."); return; }
+                std::vector<TitleReview> chosen;
+                for (auto& row:matches)
+                    if (ask(L"Apply "+reviewed.verified+L" to "+row.evidence.filename+L" ("+row.evidence.numbering()+L")?"))
+                        chosen.push_back(row);
+                if (!chosen.empty()) storage->applySeries(reviewed,chosen);
+                notice=std::to_wstring(chosen.size())+L" episode decisions saved";
+            } else if (id==ConfirmTitle || id==RejectTitle || id==DeferTitle) {
+                if (id==ConfirmTitle && !ask(L"Confirm "+reviewed.items.at(matchIndex).title+
+                    L" for "+reviewed.evidence.filename+L"? This replaces any previous verified title.")) return;
+                storage->decide(reviewed,id==ConfirmTitle?Choice::Confirm:id==DeferTitle?Choice::Defer:
+                                rejectedView?Choice::Reconsider:Choice::Reject,matchIndex);
+                notice=L"Review decision saved";
+                matchIndex=0; rejectedView=false;
+            }
+            refresh();
+        } catch (const StorageError& e) { warn(e.message); }
+        catch (...) { warn(L"Unable to finish title review. Check the inventory."); }
+    }
+
     void library() {
         auto locations=scanRoots(saved);
         if (selectedRoot>=int(locations.size())) selectedRoot=-1;
@@ -607,7 +792,9 @@ struct Window {
                         state=s.status+L"   ·   "+std::to_wstring(s.examined)+L" examined   ·   "+
                             std::to_wstring(s.added)+L" new   ·   "+std::to_wstring(s.modified)+L" modified   ·   "+
                             std::to_wstring(s.missing)+(s.missing==1?L" missing candidate":L" missing candidates")+
-                            L"   ·   "+std::to_wstring(s.errors)+(s.errors==1?L" error":L" errors");
+                            L"   ·   "+std::to_wstring(s.errors)+(s.errors==1?L" error":L" errors")+
+                            (s.pending?L"   ·   "+std::to_wstring(s.pending)+L" pending":L"")+
+                            (s.unidentified?L"   ·   "+std::to_wstring(s.unidentified)+L" unidentified":L"");
                     label(218,y,w-268,root.role()+L"   /   "+root.path,Bold);
                     readOnly(472+i-inventoryOffset,state,218,y+27,w-268);
                     y+=66;
@@ -654,7 +841,7 @@ struct Window {
                 if (inventoryOffset) child(PrevFiles,L"Previous files",202,601,144,34);
                 if (rows.size()>6) child(NextFiles,L"Next files",357,601,134,34);
             }
-            label(510,602,w-550,L"Read-only inventory   ·   Identification pending",Body,Muted);
+            child(TitleSummary,L"Identify titles",w-191,601,161,34);
         } catch (...) { label(218,310,w-268,L"Cannot load inventory. Check database integrity.",Bold,Warning); }
     }
     void scanCommand(int id) {
@@ -885,17 +1072,21 @@ struct Window {
             break;
         }
         case Services: {
-            label(220,180,w-268,L"Environment variables   /   Presence only",Bold);
+            label(220,180,w-268,L"Environment variables   /   Last successful connection (local time)",Bold);
             int y=220;
             for (auto key:{L"TMDB_API_KEY",L"TVDB_API_KEY",L"PLEX_URL",L"PLEX_TOKEN",L"OPENROUTER_API_KEY"}) {
                 label(220,y,270,key);
-                label(505,y,145,present(key)?L"Present":L"Missing",Bold);
-                label(664,y,w-712,L"Not connected",Body,Muted);
+                label(456,y,90,present(key)?L"Present":L"Missing",Bold);
+                if (y<=253 && available()) {
+                    try { label(556,y,w-735,storage->providerHealth(y==253),Body,Muted); }
+                    catch (...) { label(556,y,220,L"Status unavailable"); }
+                    child(y==220?TestMovie:TestTv,L"Test",w-154,y,94,28);
+                } else label(556,y,w-620,busy()?L"Working":L"Not connected",Body,Muted);
                 y+=33;
             }
             toggle(L"OpenRouter assistance",v.at(L"router"),220,397,245);
             pair(446,L"Model identifier",L"model",L"Monthly limit (whole USD)",L"budget");
-            hint(524,L"No connection tests or spending in Phase 2. Credentials stay in the environment.");
+            hint(524,L"Use Review to look up titles. Credentials stay in the environment.");
             break;
         }
         case Recovery:
@@ -932,6 +1123,7 @@ struct Window {
     void refresh(int focus=0) {
         if (building || IsIconic(hwnd)) return;
         building=true;
+        showPoster=false;
         HWND old=GetFocus();
         DWORD start=0,end=0;
         if (!focus && old && IsChild(hwnd,old)) {
@@ -978,6 +1170,7 @@ struct Window {
         if (page==Preferences) settings();
         else if (page==Overview) overview();
         else if (page==Library) library();
+        else if (page==Review) titlePage();
         else if (page==Activity) activity();
         else {
             label(208,79,w-250,nav[page-Overview],Heading,Ink,42);
@@ -987,7 +1180,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 2   ·   Inventory",Body,Muted);
+        label(w-200,h-33,185,L"Phase 3   ·   Titles",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -1147,11 +1340,11 @@ struct Window {
         }
     }
     bool persist(const Settings& next) {
-        if (scanning) { warn(L"Pause the scan before changing settings."); return false; }
+        if (scanning || running==Identify) { warn(L"Stop the current task before changing settings."); return false; }
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
-            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 2 has no media operations.")) return false;
+            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 3 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
@@ -1161,6 +1354,7 @@ struct Window {
             save(config,next,hadConfig);
             hadConfig=true;
             disk=saved=next;
+            if (available()) storage->titleSettings(saved);
             notice=L"Settings saved";
             if (storage && outsideMedia(saved,storage->database()))
                 logEvent(Outcome::Completed,L"Settings saved",saved.on(L"dry")?L"Dry Run":L"Live mode");
@@ -1223,6 +1417,7 @@ struct Window {
     }
     void collect() {
         if (building) return;
+        if (auto field=GetDlgItem(hwnd,SearchTitle)) searchTitle=caption(field);
         for (const auto& [id,b] : bindings)
             if (b.value && !b.toggle) *b.value=caption(GetDlgItem(hwnd,id));
     }
@@ -1272,6 +1467,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=Identify && id<=TestTv) { titleAction(id); return; }
         if (id>=FilesView && id<=FindPath) {
             if (id==FindPath) pathSearch=caption(GetDlgItem(hwnd,SearchTerm));
             else { scanView=id; pathSearch.clear(); }
@@ -1471,6 +1667,7 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         self->collect();
         if (self->busy()) {
             if (self->scanning) self->scanning->interrupt=true;
+            self->stopTitles=true;
             self->closeAfterTask=true;
             return 0;
         }

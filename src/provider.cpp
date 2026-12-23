@@ -1,0 +1,260 @@
+#include "identity.h"
+#include <winhttp.h>
+#include <wincodec.h>
+// The Windows SDK's C++17 projection includes the legacy coroutine header.
+#define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Data.Json.h>
+#include <algorithm>
+#include <memory>
+
+namespace mop {
+namespace {
+using namespace winrt::Windows::Data::Json;
+constexpr auto movies=L"api.themoviedb.org", television=L"api4.thetvdb.com";
+Text encode(const Text& value) {
+    Text result;
+    constexpr auto hex=L"0123456789ABCDEF";
+    for (unsigned char c:winrt::to_string(value)) {
+        if (isalnum(c) && c<128) result+=wchar_t(c);
+        else { result+=L'%'; result+=hex[c>>4]; result+=hex[c&15]; }
+    }
+    return result;
+}
+struct Handle {
+    HINTERNET h;
+    ~Handle(){ if (h) WinHttpCloseHandle(h); }
+};
+Response download(const Text& host,const Text& path,const Text& headers,const Text& body,std::string* image) {
+    Handle session{WinHttpOpen(L"MOP/1.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
+    if (!session.h || !WinHttpSetTimeouts(session.h,5000,5000,8000,10000)) return {};
+    Handle conn{WinHttpConnect(session.h,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0)};
+    if (!conn.h) return {};
+    Handle req{WinHttpOpenRequest(conn.h,body.empty()?L"GET":L"POST",path.c_str(),nullptr,
+                                  nullptr,nullptr,WINHTTP_FLAG_SECURE|WINHTTP_FLAG_ESCAPE_DISABLE)};
+    DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES;
+    if (!req.h || !WinHttpSetOption(req.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled))) return {};
+    auto bytes=winrt::to_string(body);
+    DWORD n=DWORD(bytes.size());
+    if (!WinHttpSendRequest(req.h,headers.c_str(),DWORD(headers.size()),n?bytes.data():nullptr,n,n,0) ||
+        !WinHttpReceiveResponse(req.h,nullptr)) return {};
+    DWORD status=0,size=sizeof(status);
+    if (!WinHttpQueryHeaders(req.h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
+                             nullptr,&status,&size,nullptr)) return {};
+    DWORD retry=0;
+    size=sizeof(retry);
+    WinHttpQueryHeaders(req.h,WINHTTP_QUERY_RETRY_AFTER|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&retry,&size,nullptr);
+    if (status!=200) return {status,{},retry};
+    std::string result;
+    char data[16384];
+    for (;;) {
+        DWORD got=0;
+        if (!WinHttpReadData(req.h,data,sizeof(data),&got)) return {};
+        if (!got) break;
+        if (result.size()+got>4*1024*1024) return {413,{},0};
+        result.append(data,got);
+    }
+    if (image) { *image=std::move(result); return {status,{},0}; }
+    return {status,Text(winrt::to_hstring(result)),0};
+}
+Response send(const Text& host,const Text& path,const Text& headers,const Text& body) {
+    return download(host,path,headers,body,nullptr);
+}
+Text field(JsonObject const& o,const wchar_t* key) {
+    if (!o.HasKey(key)) return {};
+    auto v=o.GetNamedValue(key);
+    if (v.ValueType()==JsonValueType::String) return Text(v.GetString()).substr(0,4096);
+    if (v.ValueType()==JsonValueType::Number && v.GetNumber()>=0 && v.GetNumber()<1e12)
+        return std::to_wstring(static_cast<long long>(v.GetNumber()));
+    return {};
+}
+bool validId(const Text& s) {
+    return !s.empty() && s.size()<=12 && s.find_first_not_of(L"0123456789")==Text::npos;
+}
+struct Failure { Text text; };
+struct Client {
+    Request transport;
+    Text movieKey,tvKey,token;
+    Wait wait;
+    bool blocked[2]{};
+    JsonObject fetch(bool tv,Text path,Text body={}) {
+        if (blocked[tv]) throw Failure{L"Authentication paused. Correct the credential and restart."};
+        if ((tv?tvKey:movieKey).empty()) throw Failure{tv?L"TheTVDB key missing":L"TMDB key missing"};
+        Text headers=L"Accept: application/json\r\n";
+        if (!body.empty()) headers+=L"Content-Type: application/json\r\n";
+        else if (tv || movieKey.find(L'.')!=Text::npos) {
+            const auto& secret=tv?token:movieKey;
+            if (secret.empty() || secret.find_first_of(L"\r\n")!=Text::npos) throw Failure{L"Invalid authentication"};
+            headers+=L"Authorization: Bearer "+secret+L"\r\n";
+        } else path+=(path.find(L'?')==Text::npos?L"?api_key=":L"&api_key=")+encode(movieKey);
+        for (unsigned i=0;i<4;++i) {
+            if (!wait(0)) throw Failure{L"Lookup stopped"};
+            auto r=transport(tv?television:movies,path,headers,body);
+            if (r.status==200) return JsonObject::Parse(r.body);
+            if (r.status==404) throw Failure{L"No matching provider record"};
+            if (r.status==401 || r.status==403) {
+                blocked[tv]=true;
+                throw Failure{L"Authentication failed. Correct the credential and restart."};
+            }
+            if (i==3 || (r.status && r.status!=429 && r.status!=408 && r.status<500) ||
+                !wait(std::max(r.retryAfter,1u<<i))) break;
+        }
+        throw Failure{L"Provider unavailable. Retry pending."};
+    }
+    void login() {
+        if (!token.empty()) return;
+        JsonObject auth;
+        auth.SetNamedValue(L"apikey",JsonValue::CreateStringValue(tvKey));
+        token=field(fetch(true,L"/v4/login",Text(auth.Stringify())).GetNamedObject(L"data"),L"token");
+        if (token.empty()) throw Failure{L"TheTVDB login failed"};
+    }
+    void episodeList(Candidate& c,const Evidence& e) {
+        if (e.ambiguous || e.episodes.empty()) return;
+        for (int n:e.episodes) {
+            auto season=std::to_wstring(e.season),number=std::to_wstring(n);
+            auto page=fetch(true,L"/v4/series/"+c.id+L"/episodes/official?page=0&season="+season+
+                            L"&episodeNumber="+number).GetNamedObject(L"data");
+            auto list=page.GetNamedArray(L"episodes");
+            if (list.Size()!=1) return;
+            auto ep=list.GetObjectAt(0);
+            if (field(ep,L"seasonNumber")!=season || field(ep,L"number")!=number ||
+                (!field(ep,L"seriesId").empty() && field(ep,L"seriesId")!=c.id)) return;
+            auto name=field(ep,L"name"),id=field(ep,L"id");
+            if (validId(id)) {
+                try {
+                    auto eng=fetch(true,L"/v4/episodes/"+id+L"/translations/eng").GetNamedObject(L"data");
+                    auto translated=field(eng,L"name");
+                    if (!translated.empty()) name=translated;
+                } catch (const Failure& error) {
+                    if (error.text!=L"No matching provider record") throw;
+                }
+            }
+            if (name.empty()) return;
+            if (!c.episodes.empty()) c.episodes+=L"   /   ";
+            c.episodes+=L"E"+number+L" "+name+L" ("+field(ep,L"aired").substr(0,4)+L")";
+        }
+        c.complete=true;
+    }
+    Matches search(const Lookup& q) {
+        Matches out;
+        try {
+            bool tv=q.evidence.tv();
+            if (q.testConnection) {
+                if (tv) { login(); fetch(true,L"/v4/series?page=0"); }
+                else fetch(false,L"/3/configuration");
+                return out;
+            }
+            if (q.id.empty() && q.query.empty()) throw Failure{L"Enter a title or provider ID"};
+            if ((!q.id.empty() && !validId(q.id)) || q.query.find_first_of(L"/\\:\r\n")!=Text::npos ||
+                (!q.year.empty() && !validId(q.year))) throw Failure{L"Invalid metadata query"};
+            if (tv) login();
+            JsonArray list;
+            if (q.id.empty()) {
+                auto url=tv?L"/v4/search?type=series&limit=5&query="+encode(q.query):
+                    L"/3/search/movie?language=en-US&query="+encode(q.query);
+                if (!q.year.empty()) url+=L"&year="+q.year;
+                list=fetch(tv,url).GetNamedArray(tv?L"data":L"results");
+            } else {
+                auto obj=fetch(tv,tv?L"/v4/series/"+q.id:L"/3/movie/"+q.id+L"?language=en-US");
+                list.Append(tv?obj.GetNamedObject(L"data"):obj);
+            }
+            for (unsigned i=0;i<list.Size() && out.items.size()<5;++i) {
+                auto o=list.GetObjectAt(i);
+                Candidate c;
+                c.provider=tv?L"TheTVDB":L"TMDB";
+                c.id=field(o,tv && q.id.empty()?L"tvdb_id":L"id");
+                if (!validId(c.id) || (!q.id.empty() && q.id!=c.id)) continue;
+                c.title=field(o,tv?L"name":L"title");
+                c.alias=field(o,L"original_title");
+                c.year=field(o,tv?(q.id.empty()?L"year":L"firstAired"):L"release_date").substr(0,4);
+                c.synopsis=field(o,L"overview");
+                c.poster=field(o,tv?(q.id.empty()?L"image_url":L"image"):L"poster_path");
+                if (tv) {
+                    auto translations=o.GetNamedObject(L"translations",nullptr);
+                    Text english=translations?field(translations,L"eng"):Text{};
+                    if (!q.id.empty()) {
+                        try {
+                            auto tr=fetch(true,L"/v4/series/"+q.id+L"/translations/eng").GetNamedObject(L"data");
+                            english=field(tr,L"name");
+                            if (!field(tr,L"overview").empty()) c.synopsis=field(tr,L"overview");
+                        } catch (const Failure& error) {
+                            if (error.text!=L"No matching provider record") throw;
+                        }
+                    }
+                    if (!english.empty()) { c.alias=c.title; c.title=english; }
+                    auto aliases=o.GetNamedArray(L"aliases",nullptr);
+                    if (aliases) for (auto a:aliases)
+                        if (a.ValueType()==JsonValueType::String && !_wcsicmp(a.GetString().c_str(),q.query.c_str()))
+                            c.alias=q.query;
+                    try { episodeList(c,q.evidence); }
+                    catch (const Failure& error) {
+                        if (error.text!=L"No matching provider record") out.error=error.text;
+                    }
+                }
+                if (!c.title.empty()) out.items.push_back(std::move(c));
+                if (!out.error.empty()) break;
+            }
+        } catch (const Failure& error) { out.error=error.text; }
+        catch (...) { out.error=L"Provider returned an invalid response"; }
+        return out;
+    }
+};
+Text credential(const wchar_t* key) {
+    auto n=GetEnvironmentVariableW(key,nullptr,0);
+    if (!n || n>8192) return {};
+    Text value(n,0);
+    auto size=GetEnvironmentVariableW(key,value.data(),n);
+    if (!size || size>=n) return {};
+    value.resize(size);
+    return value;
+}
+}
+Provider metadataProvider(Request request,Text movieKey,Text tvKey,Wait wait) {
+    auto client=std::make_shared<Client>(Client{std::move(request),std::move(movieKey),std::move(tvKey),{},std::move(wait)});
+    return [client](const Lookup& q){return client->search(q);};
+}
+Provider onlineProvider(Wait wait) {
+    return metadataProvider(send,credential(L"TMDB_API_KEY"),credential(L"TVDB_API_KEY"),std::move(wait));
+}
+Text posterPath(const Candidate& item) {
+    Text path=item.poster;
+    if (item.provider==L"TheTVDB") {
+        const Text origin=L"https://artworks.thetvdb.com";
+        if (path.find(origin+L"/")!=0) return {};
+        path.erase(0,origin.size());
+    } else if (item.provider==L"TMDB") {
+        if (path.find(L'/',1)!=Text::npos) return {};
+    } else return {};
+    if (path.empty() || path.size()>512 || path.front()!=L'/' || path.find(L"..")!=Text::npos ||
+        path.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_.-")!=Text::npos)
+        return {};
+    return item.provider==L"TMDB"?L"/t/p/w185"+path:path;
+}
+std::vector<unsigned char> posterPixels(const Candidate& item) {
+    auto path=posterPath(item);
+    if (path.empty()) return {};
+    std::string bytes;
+    auto host=item.provider==L"TMDB"?L"image.tmdb.org":L"artworks.thetvdb.com";
+    if (download(host,path,L"",L"",&bytes).status!=200 || bytes.empty()) return {};
+    winrt::com_ptr<IWICImagingFactory> factory;
+    winrt::com_ptr<IWICStream> stream;
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    winrt::com_ptr<IWICBitmapScaler> scaled;
+    winrt::com_ptr<IWICFormatConverter> converter;
+    UINT width=0,height=0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.put()))) ||
+        FAILED(factory->CreateStream(stream.put())) ||
+        FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes.data()),DWORD(bytes.size()))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.get(),nullptr,WICDecodeMetadataCacheOnDemand,decoder.put())) ||
+        FAILED(decoder->GetFrame(0,frame.put())) || FAILED(frame->GetSize(&width,&height)) ||
+        !width || !height || width>5000 || height>7000 || FAILED(factory->CreateBitmapScaler(scaled.put())) ||
+        FAILED(scaled->Initialize(frame.get(),120,180,WICBitmapInterpolationModeFant)) ||
+        FAILED(factory->CreateFormatConverter(converter.put())) ||
+        FAILED(converter->Initialize(scaled.get(),GUID_WICPixelFormat32bppBGR,WICBitmapDitherTypeNone,
+                                     nullptr,0,WICBitmapPaletteTypeCustom))) return {};
+    std::vector<unsigned char> pixels(120*180*4);
+    if (FAILED(converter->CopyPixels(nullptr,480,UINT(pixels.size()),pixels.data()))) return {};
+    return pixels;
+}
+}

@@ -291,3 +291,9 @@ The user approved all eight scan review recommendations. Pin the location before
 ### Final Phase 2 scan review
 
 The user approved preserving the original inventory ID when the destination is scanned first or another file takes the original path. Preserve independently reviewed records and hold ambiguous matches for review. Show readable dates in History and Paths, match accented letters across case differences, and display new, modified and missing counts for each folder in the summary. Merging and Phase 3 remain on hold.
+
+## Phase 3 authorization
+
+The user approved Phase 2 and its merge into main. Phase 3 is authorized on a new branch from main. Phase 4 requires separate explicit approval. Production access remains on hold.
+
+The user approved movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of user corrections on `feature/phase-3`. Defer duplicate comparison to a later phase.

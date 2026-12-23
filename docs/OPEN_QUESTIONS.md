@@ -6,6 +6,8 @@ The three cleanup questions from the requirements review are resolved in section
 - Final Plex placement and backup procedures are deferred at the user's request.
 
 ## Acceptance criteria
+- Validate identification confidence on independently labeled representative examples. Synthetic test scores do not establish the 99% production acceptance target.
+- After separate authorization, verify TMDB and TheTVDB responses, translations, artwork and rate limits against live services.
 - Set a minimum acceptable LAN scanning speed after baseline measurements are available.
 
 ## Validation before adoption or distribution
@@ -13,4 +15,4 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phase 1 is approved. Phase 2 covers SQLite storage, integrity checks, backups, recovery and activity logging. Desktop scanning, persistent inventory, scheduling and resume are authorized within Phase 2. Phase 3 requires explicit approval.
+- Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 requires separate approval.
