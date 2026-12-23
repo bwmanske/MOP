@@ -293,7 +293,7 @@ Text instanceName(const Text& data) {
     // Keep directory names out of the session object namespace.
     unsigned long long hash=14695981039346656037ull;
     for (auto c:key) hash=(hash^c)*1099511628211ull;
-    return L"Local\\MOP-"+std::to_wstring(hash);
+    return L"Global\\MOP-"+std::to_wstring(hash);
 }
 
 // A versioned UTF-16 document. Only known fields can be round-tripped.

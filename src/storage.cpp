@@ -11,14 +11,23 @@ void ensure(bool ok,const wchar_t* message=L"Database operation failed. Check ac
     if (!ok) throw StorageError{message};
 }
 
+// Use only SQLite's fixed error descriptions. Connection messages can
+// include filenames or values supplied by an imported database.
+void checkSql(int rc) {
+    if (rc==SQLITE_OK) return;
+    std::string reason=sqlite3_errstr(rc);
+    throw StorageError{L"SQLite error "+std::to_wstring(rc)+L" ("+Text(reason.begin(),reason.end())+L")."};
+}
+
 struct Db {
     sqlite3* db=nullptr;
     explicit Db(const fs::path& path,bool writable=false) {
-        int flags=writable?SQLITE_OPEN_READWRITE:SQLITE_OPEN_READONLY;
+        int flags=path==L":memory:" ? SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE :
+            writable?SQLITE_OPEN_READWRITE:SQLITE_OPEN_READONLY;
         auto rc=sqlite3_open_v2(path.u8string().c_str(),&db,flags,nullptr);
         if (rc!=SQLITE_OK) {
             sqlite3_close(db);
-            throw StorageError{L"Could not open the database. Check the location and permissions."};
+            checkSql(rc);
         }
         sqlite3_busy_timeout(db,1000);
         sqlite3_db_config(db,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
@@ -26,23 +35,23 @@ struct Db {
     }
     Db(const Db&)=delete;
     ~Db() { sqlite3_close(db); }
-    void exec(const char* sql) const { ensure(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK); }
+    void exec(const char* sql) const { checkSql(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)); }
 };
 
 struct Query {
     sqlite3_stmt* q=nullptr;
     Query(const Db& db,const char* sql) {
-        ensure(sqlite3_prepare_v2(db.db,sql,-1,&q,nullptr)==SQLITE_OK);
+        checkSql(sqlite3_prepare_v2(db.db,sql,-1,&q,nullptr));
     }
     Query(const Query&)=delete;
     ~Query() { sqlite3_finalize(q); }
     void bind(int i,const Text& value) {
-        ensure(sqlite3_bind_text16(q,i,value.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK);
+        checkSql(sqlite3_bind_text16(q,i,value.c_str(),-1,SQLITE_TRANSIENT));
     }
-    void bind(int i,sqlite3_int64 value) { ensure(sqlite3_bind_int64(q,i,value)==SQLITE_OK); }
+    void bind(int i,sqlite3_int64 value) { checkSql(sqlite3_bind_int64(q,i,value)); }
     bool row() {
         int rc=sqlite3_step(q);
-        ensure(rc==SQLITE_ROW || rc==SQLITE_DONE);
+        if (rc!=SQLITE_ROW && rc!=SQLITE_DONE) checkSql(rc);
         return rc==SQLITE_ROW;
     }
     Text text(int i=0) const {
@@ -108,20 +117,39 @@ void initialize(Db& db) {
     tx.commit();
 }
 
+// Compare versioned DDL against the same schema used to create new files.
+using Schema = std::map<Text,Text>;
+Schema schemaOf(const Db& db) {
+    Query rows(db,"SELECT name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'");
+    Schema result;
+    while (rows.row()) {
+        auto sql=rows.text(1);
+        sql.erase(std::remove(sql.begin(),sql.end(),L'\r'),sql.end());
+        ensure(result.emplace(rows.text(),std::move(sql)).second);
+    }
+    return result;
+}
+Schema referenceSchema(bool decisionsOnly) {
+    Db memory(L":memory:",true);
+    if (decisionsOnly) memory.exec(decisionsTable);
+    else initialize(memory);
+    return schemaOf(memory);
+}
 void check(const Db& db,bool decisionsOnly=false) {
+    static const auto full=referenceSchema(false);
+    static const auto choices=referenceSchema(true);
+    ensure(schemaOf(db)==(decisionsOnly?choices:full),
+           L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
            scalar(db,"PRAGMA user_version")==L"1" &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
-    Query fields(db,"SELECT identity,title,provider,provider_id,choice FROM decisions LIMIT 0");
-    if (!decisionsOnly) {
-        ensure(scalar(db,"SELECT count(*) FROM metadata WHERE id=1")==L"1");
-        Query schema(db,"SELECT revision,backed,day,owner,snapshot FROM metadata LIMIT 0");
-        Query log(db,"SELECT id,occurred,result,action,detail FROM activity LIMIT 0");
-        ensure(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
-                         "('roots','files','revisions','path_history')")==L"4");
-    }
+    if (!decisionsOnly)
+        ensure(scalar(db,"SELECT count(*) FROM metadata WHERE id=1 AND revision>=1 "
+                         "AND backed BETWEEN 0 AND revision AND length(owner)=32 "
+                         "AND owner NOT GLOB '*[^0-9a-f]*'")==L"1",
+               L"Invalid backup tracking information.");
 }
 
 // Reserve a unique file in the target directory. Publish only after validation.
@@ -148,10 +176,12 @@ void snapshot(const Db& source,const fs::path& path,const Text& name={}) {
     {
         Db dst(path,true);
         auto copy=sqlite3_backup_init(dst.db,"main",source.db,"main");
-        ensure(copy!=nullptr);
+        if (!copy) checkSql(sqlite3_errcode(dst.db));
+        ensure(copy!=nullptr,L"Unable to initialize a database snapshot.");
         int step=sqlite3_backup_step(copy,-1);
         int finish=sqlite3_backup_finish(copy);
-        ensure(step==SQLITE_DONE && finish==SQLITE_OK,L"Snapshot could not finish. Check free space and database access.");
+        checkSql(finish);
+        ensure(step==SQLITE_DONE,L"Snapshot could not finish. Check free space and database access.");
         Query tag(dst,"UPDATE metadata SET snapshot=? WHERE id=1");
         tag.bind(1,name);
         tag.row();
@@ -203,21 +233,39 @@ Storage::Storage(const Settings& settings):active(settings) {
 }
 Storage::~Storage()=default;
 
+static void checkCompanions(const fs::path& file) {
+    for (auto suffix:{L"-journal",L"-wal",L"-shm"}) {
+        DWORD attributes=GetFileAttributesW((file.wstring()+suffix).c_str());
+        ensure(attributes==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND,
+               L"Recovery paused. Preserve the database and SQLite companion files for review.");
+    }
+}
+static void checkLiveFile(const fs::path& file) {
+    auto attributes=GetFileAttributesW(file.c_str());
+    ensure(attributes!=INVALID_FILE_ATTRIBUTES &&
+           !(attributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)),
+           L"Choose a regular local database file.");
+    ensure(fs::hard_link_count(file)==1,
+           L"Database has multiple hard links. Choose a private, single-link database.");
+}
+
 void Storage::open() {
     ensure(!state);
     ensure(locationIssue(active).empty(),L"Resolve folder conflicts in Settings and restart.");
     ensure(isLocalDataFolder(file.parent_path()),L"Choose a writable local Data Folder and restart.");
     fs::create_directories(file.parent_path());
     if (!fs::exists(file)) {
+        checkCompanions(file);
         Staged tmp(file);
         {
             Db db(tmp.path,true);
             initialize(db);
             check(db);
         }
+        checkCompanions(file);
         tmp.publish(file);
     }
-    ensure(!(GetFileAttributesW(file.c_str())&FILE_ATTRIBUTE_REPARSE_POINT));
+    checkLiveFile(file);
     state=std::make_unique<State>(file);
 }
 
@@ -306,8 +354,8 @@ bool Storage::maintain(time_t now) {
 
 void Storage::replace(const fs::path& source) {
     ensure(isLocalDataFolder(file.parent_path()) && locationIssue(active).empty());
-    ensure(fs::exists(file) && !(GetFileAttributesW(file.c_str())&FILE_ATTRIBUTE_REPARSE_POINT),
-           L"Original database is unavailable. Check its location first.");
+    checkLiveFile(file);
+    checkCompanions(file);
     Staged tmp(file);
     if (source.empty()) {
         Db fresh(tmp.path,true);
@@ -322,13 +370,14 @@ void Storage::replace(const fs::path& source) {
         restored.exec("UPDATE metadata SET backed=0,day=''");
     }
     check(Db(tmp.path));
-    for (auto suffix:{L"-journal",L"-wal",L"-shm"})
-        ensure(!fs::exists(file.wstring()+suffix),L"Recovery paused. SQLite companion files need review.");
+    checkLiveFile(file);
+    checkCompanions(file);
     auto archive=tmp.path;
     archive.replace_extension(L".previous.sqlite");
     state.reset();
     try {
         ensure(CopyFileW(file.c_str(),archive.c_str(),TRUE)!=0,L"Could not preserve the current database. Replacement canceled.");
+        checkCompanions(file);
         tmp.publish(file,true);
         open();
     } catch (...) {
@@ -399,7 +448,7 @@ void Storage::exportCsv(const fs::path& dest,bool simulated) const {
         if (batch.size()<200) break;
     }
     out.close();
-    ensure(bool(out));
+    ensure(bool(out),L"CSV write failed. Check available space and permissions.");
     tmp.publish(dest);
 }
 void Storage::remember(const Decision& item) {
@@ -426,7 +475,8 @@ void Storage::exportDecisions(const fs::path& dest) const {
     tmp.publish(dest);
 }
 int Storage::importDecisions(const fs::path& source,const Resolve& confirm) {
-    ensure(ready() && outsideMedia(active,source));
+    ensure(ready());
+    ensure(outsideMedia(active,source),L"Choose a decision file outside configured media folders.");
     Db input(source);
     check(input,true);
     std::map<Text,Decision> previous;

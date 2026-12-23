@@ -273,3 +273,7 @@ The user approved keeping the mode indicator and switch visible while the worksp
 The user approved Phase 1 and its merge into main. Phase 2 is limited to SQLite storage, integrity checks, backups, recovery and activity logging. Scanning remains deferred. Phase 3 requires explicit user approval. No production access is authorized.
 
 During Phase 2 a confirmed rebuild starts an empty database, preserves the old file and offers to import saved decisions. Repopulating the inventory by scanning remains deferred.
+
+### Phase 2 review
+
+The user approved all five corrections. Validate the complete versioned database structure before accepting a database or backup. Preserve orphaned SQLite companion files and block initialization pending review. Enforce one instance per database, including aliases. Record operation-specific failures and settings exports without sensitive details. Present long decision conflicts in full for manual review. Merging and Phase 3 remain on hold.

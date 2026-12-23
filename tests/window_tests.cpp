@@ -1,4 +1,4 @@
-#include "settings.h"
+#include "storage.h"
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -25,7 +25,10 @@ struct Child {
                     CHECK(WaitForInputIdle(pi.hProcess,4000)==0);
                     SendMessageW(h,WM_NULL,0,0);
                     if (!GetDlgItem(h,107) || !GetDlgItem(h,320)) continue;
-                } else if (!GetDlgItem(h,1001)) continue;
+                } else {
+                    if (!GetDlgItem(h,1001)) continue;
+                    SendMessageW(h,WM_NULL,0,0);
+                }
                 return h;
             }
             Sleep(20);
@@ -35,7 +38,8 @@ struct Child {
     void wait() {
         CHECK(WaitForSingleObject(pi.hProcess,4000)==WAIT_OBJECT_0);
         DWORD code=1;
-        CHECK(GetExitCodeProcess(pi.hProcess,&code) && !code);
+        CHECK(GetExitCodeProcess(pi.hProcess,&code));
+        if (code) throw std::runtime_error("App exit "+std::to_string(code));
     }
     ~Child() {
         if (WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT) TerminateProcess(pi.hProcess,1);
@@ -43,11 +47,27 @@ struct Child {
         CloseHandle(pi.hProcess);
     }
 };
-void click(HWND h,int id) {
-    if (!GetDlgItem(h,id)) throw std::runtime_error("Missing control "+std::to_string(id));
+HWND stableControl(HWND h,int id) {
+    // System notifications may rebuild the entire page during an automation
+    // step. Wait for the same visible handle across two UI dispatches.
+    HWND previous=nullptr;
+    for (int attempt=0;attempt<100;++attempt) {
+        SendMessageW(h,WM_NULL,0,0);
+        HWND current=GetDlgItem(h,id);
+        if (current && current==previous && IsWindowVisible(current)) return current;
+        previous=current;
+        Sleep(15);
+    }
+    throw std::runtime_error("Missing control "+std::to_string(id));
+}
 
+void click(HWND h,int id) {
+    auto button=stableControl(h,id);
     DWORD_PTR result{};
-    if (!SendMessageTimeoutW(GetDlgItem(h,id),BM_CLICK,0,0,SMTO_BLOCK,2500,&result)) {
+    CHECK(IsWindowEnabled(button));
+    // The fixture starts without activation. Deliver the button notification
+    // directly so focus changes cannot cancel a synthetic mouse press.
+    if (!SendMessageTimeoutW(h,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),LPARAM(button),SMTO_BLOCK,2500,&result)) {
         auto pop=GetLastActivePopup(h);
         wchar_t msg[512]{};
         GetDlgItemTextW(pop,65535,msg,512);
@@ -63,7 +83,7 @@ Text controlText(HWND window,int id) {
 
 RECT controlBounds(HWND window,int id) {
     RECT r{};
-    CHECK(GetWindowRect(GetDlgItem(window,id),&r));
+    CHECK(GetWindowRect(stableControl(window,id),&r));
     MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);
     return r;
 }
@@ -196,6 +216,114 @@ void testConflict(const fs::path& exe,const fs::path& target,const fs::path& ali
     fs::remove(config);
 }
 
+void closePrompt(HWND dialog,int answer) {
+    PostMessageW(dialog,WM_COMMAND,answer,0);
+    for (int i=0;i<150 && IsWindow(dialog);++i) Sleep(20);
+    CHECK(!IsWindow(dialog));
+}
+
+void selectFile(Child& app,HWND main,int command,const fs::path& path) {
+    CHECK(path.is_absolute());
+    PostMessageW(main,WM_COMMAND,command,0);
+    for (int i=0;i<150;++i) {
+        HWND dialog=GetLastActivePopup(main);
+        DWORD pid=0;
+        GetWindowThreadProcessId(dialog,&pid);
+        if (pid==app.pi.dwProcessId && dialog!=main && IsWindowVisible(dialog)) {
+            HWND fields[2]{};
+            EnumChildWindows(dialog,[](HWND h,LPARAM p)->BOOL {
+                wchar_t type[64]{};
+                GetClassNameW(h,type,64);
+                if (IsWindowVisible(h) && !wcscmp(type,L"Button") && GetDlgCtrlID(h)==IDOK)
+                    reinterpret_cast<HWND*>(p)[1]=h;
+                if (IsWindowVisible(h) && !wcscmp(type,L"Edit") &&
+                    (GetDlgCtrlID(h)==1001 || GetDlgCtrlID(h)==1152 || GetDlgCtrlID(GetParent(h))==1148)) {
+                    *reinterpret_cast<HWND*>(p)=h;
+                }
+                return TRUE;
+            },LPARAM(fields));
+            if (fields[0] && fields[1]) {
+                CHECK(SendMessageW(fields[0],WM_SETTEXT,0,LPARAM(path.c_str())));
+                PostMessageW(fields[1],BM_CLICK,0,0);
+                for (int j=0;j<150 && IsWindow(dialog);++j) Sleep(20);
+                CHECK(!IsWindow(dialog));
+                return;
+            }
+        }
+        Sleep(20);
+    }
+    throw std::runtime_error("Missing filename control");
+}
+
+void testActivityAndReview(const fs::path& exe,Settings settings) {
+    auto dir=exe.parent_path();
+    auto exported=dir/L"private-test-name.settings";
+    auto choices=dir/L"long.mopdecisions";
+    Decision saved{Text(300,L'K'),Text(600,L'A')+L" saved end",L"TVDB",L"1",L"Keep"};
+    Decision incoming{saved.key,Text(600,L'B')+L" import end",L"TVDB",L"2",L"Replace"};
+    {
+        Storage db(settings);
+        db.open();
+        db.remember(incoming);
+        db.exportDecisions(choices);
+        db.remember(saved);
+    }
+    {
+        Child app(exe);
+        HWND h=app.find(L"MOP.Main");
+        click(h,107);
+        click(h,207);
+        selectFile(app,h,303,exported);
+        // The dialog closes before the settings file is published.
+        for (int i=0;i<150 && !fs::exists(exported);++i) Sleep(20);
+        CHECK(fs::exists(exported) && load(exported)==settings);
+        selectFile(app,h,303,exported);
+        auto error=app.find(L"#32770");
+        CHECK(controlText(error,1001).find(L"already exists")!=Text::npos);
+        closePrompt(error,IDNO);
+        auto invalid=dir/L"unreadable.sqlite";
+        std::ofstream(invalid)<<"private-test-name";
+        selectFile(app,h,351,invalid);
+        closePrompt(app.find(L"#32770"),IDYES);
+        auto rejected=app.find(L"#32770");
+        CHECK(controlText(rejected,1001).find(L"SQLite error")!=Text::npos);
+        closePrompt(rejected,IDNO);
+        CHECK(fs::remove(invalid));
+        for (int answer:{IDNO,IDYES}) {
+            selectFile(app,h,354,choices);
+            auto confirm=app.find(L"#32770");
+            CHECK(controlText(confirm,1001).find(L"Import the selected")!=Text::npos);
+            closePrompt(confirm,IDYES);
+            auto conflict=app.find(L"#32770");
+            CHECK(controlText(conflict,1001)==saved.key);
+            CHECK(controlText(conflict,1002).find(saved.title)!=Text::npos);
+            CHECK(controlText(conflict,1003).find(incoming.title)!=Text::npos);
+            for (int id:{1001,1002,1003}) {
+                auto style=GetWindowLongPtrW(GetDlgItem(conflict,id),GWL_STYLE);
+                CHECK((style&WS_VSCROLL) && (style&ES_READONLY) && (style&ES_MULTILINE));
+            }
+            closePrompt(conflict,answer);
+        }
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    Storage db(settings);
+    db.open();
+    CHECK(db.decisions().at(0)==incoming);
+    bool success=false,failed=false,restoreFailed=false;
+    for (auto& e:db.events(0,50,false)) {
+        CHECK(e.detail.find(L"private-test-name")==Text::npos);
+        if (e.action==L"Database restore" && e.result==L"Failed" &&
+            e.detail.find(L"SQLite error")!=Text::npos) restoreFailed=true;
+        if (e.action!=L"Settings export") continue;
+        if (e.result==L"Completed") success=true;
+        if (e.result==L"Failed" && e.detail.find(L"already exists")!=Text::npos) failed=true;
+    }
+    CHECK(success && failed && restoreFailed);
+    fs::remove(exported);
+    fs::remove(choices);
+}
+
 int wmain(int argc,wchar_t** argv) try {
     CHECK(argc==2 || argc==4);
     auto dir=fs::current_path()/(L"ui-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
@@ -293,6 +421,7 @@ int wmain(int argc,wchar_t** argv) try {
         again.wait();
     }
     CHECK(!fs::exists(dir/L"Synthetic") && fs::exists(dir/L"Data/MOP.sqlite"));
+    testActivityAndReview(exe,load(config));
     // A failed integrity check offers recovery without writing the database.
     auto db=dir/L"Data/MOP.sqlite";
     std::ofstream(db,std::ios::binary)<<"corrupt";
@@ -318,6 +447,17 @@ int wmain(int argc,wchar_t** argv) try {
         PostMessageW(h,WM_CLOSE,0,0);
         broken.wait();
         CHECK(load(config).on(L"dry"));
+    }
+    {
+        Storage recovered(load(config));
+        recovered.open();
+        bool openFailed=false,rebuilt=false;
+        for (auto& e:recovered.events(0,50,false)) {
+            if (e.action==L"Database open" && e.result==L"Failed" &&
+                e.detail.find(L"SQLite error")!=Text::npos) openFailed=true;
+            if (e.action==L"Database rebuild" && e.result==L"Completed") rebuilt=true;
+        }
+        CHECK(openFailed && rebuilt);
     }
     std::ofstream(config,std::ios::binary)<<"invalid";
     {
@@ -349,6 +489,8 @@ int wmain(int argc,wchar_t** argv) try {
     CHECK(fs::remove(dir));
     std::cout<<"Window checks passed\n";
     return 0;
+} catch (const StorageError& e) {
+    std::wcerr<<e.message<<L"\n"; return 1;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<"\n";
     return 1;

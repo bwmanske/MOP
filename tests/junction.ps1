@@ -17,7 +17,9 @@ try {
 }
 finally {
     # Non-recursive cleanup of the test link, then its empty target.
-    foreach ($entry in $aliasPath, $target, $fixture) {
+    # The window test temporarily renames the same junction to Ready.
+    $renamed = Join-Path $fixture 'Ready'
+    foreach ($entry in $aliasPath, $renamed, $target, $fixture) {
         if ([IO.Directory]::Exists($entry)) { [IO.Directory]::Delete($entry) }
     }
 }

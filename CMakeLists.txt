@@ -27,7 +27,7 @@ if(BUILD_TESTING)
     "MOP_TEST_BINARY=$<TARGET_FILE:settings_tests>"
     powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
   add_executable(window_tests tests/window_tests.cpp)
-  target_link_libraries(window_tests PRIVATE preferences)
+  target_link_libraries(window_tests PRIVATE storage)
   add_dependencies(window_tests MOP)
   add_test(NAME window COMMAND window_tests $<TARGET_FILE:MOP>)
   add_test(NAME mode_conflict COMMAND "${CMAKE_COMMAND}" -E env

@@ -292,12 +292,14 @@ struct Window {
         try {
             storage->open();
             storageStatus=L"Database verified";
+            flushActivity();
         } catch (const StorageError& e) {
             storageStatus=e.message;
         } catch (...) {
             storageStatus=L"Cannot access storage. Check the local Data Folder and permissions.";
         }
         if (!storage->ready()) {
+            logEvent(Outcome::Failed,L"Database open",storageStatus);
             page=Preferences;
             tab=Recovery;
             notice=L"Database offline. Check paths, restore or rebuild.";
@@ -320,7 +322,10 @@ struct Window {
         if (id==RestoreDb || id==BackupDb) dlg.lpstrInitialDir=storage->backupFolder().c_str();
         dlg.Flags=OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_PATHMUSTEXIST|OFN_NOTESTFILECREATE|
             (reading?OFN_FILEMUSTEXIST:0);
-        if (!(reading?GetOpenFileNameW(&dlg):GetSaveFileNameW(&dlg))) return {};
+        if (!(reading?GetOpenFileNameW(&dlg):GetSaveFileNameW(&dlg))) {
+            if (CommDlgExtendedError()) throw StorageError{L"Windows could not open the file selection dialog."};
+            return {};
+        }
         if (_wcsicmp(fs::path(path).extension().c_str(),(Text(L".")+ext).c_str())!=0)
             throw StorageError{Text(L"Choose a file with extension .")+ext};
         return path;
@@ -359,18 +364,45 @@ struct Window {
         label(202,h-109,w-470,notice.empty()?L"Only activity older than 30 days is eligible for cleanup.":notice,Body,Muted);
     }
 
+    static Text operation(int id) {
+        switch (id) {
+        case BackupDb: return L"Manual backup";
+        case RestoreDb: return L"Database restore";
+        case RebuildDb: return L"Database rebuild";
+        case WriteDecisions: return L"Decision export";
+        case ReadDecisions: return L"Decision import";
+        case Clean: return L"Activity cleanup";
+        case Csv: return L"Activity CSV export";
+        case Maintenance: return L"Daily maintenance";
+        case Import: return L"Settings import";
+        case Export: return L"Settings export";
+        case Dry: return L"Dry Run activation";
+        case Autostart: return L"Windows startup change";
+        case Recovery: return L"Settings recovery";
+        default: return L"Settings save";
+        }
+    }
+    void failure(int id,const Text& detail) {
+        logEvent(Outcome::Failed,operation(id),detail);
+        warn(detail);
+    }
     struct PendingEvent { Outcome result; Text action,detail; time_t when; };
     std::vector<PendingEvent> pending;
     bool closeAfterTask=false;
     void logEvent(Outcome result,const Text& action,const Text& detail={},time_t when=std::time(nullptr)) {
-        if (busy()) {
-            pending.push_back({result,action,detail,when});
-            return;
-        }
-        if (available()) {
-            try { storage->record(result,action,detail,when); }
-            catch (...) { storageStatus=L"Could not write the activity log."; }
-        }
+        pending.push_back({result,action,detail,when});
+        flushActivity();
+    }
+    void flushActivity() {
+        if (!available() || pending.empty()) return;
+        size_t written=0;
+        try {
+            for (const auto& e:pending) {
+                storage->record(e.result,e.action,e.detail,e.when);
+                ++written;
+            }
+        } catch (...) { storageStatus=L"Activity write failed. Entries pending in memory."; }
+        pending.erase(pending.begin(),pending.begin()+written);
     }
 
     void runStorage(int id,fs::path path={}) {
@@ -401,16 +433,18 @@ struct Window {
             auto message=task.get();
             storageStatus=message.empty()?L"Database verified":message;
             if (running!=Maintenance) {
-                logEvent(Outcome::Completed,message);
+                logEvent(Outcome::Completed,operation(running),message);
                 notice=message;
             }
             success=true;
         } catch (const StorageError& e) { storageStatus=e.message; }
+        catch (const fs::filesystem_error& e) {
+            storageStatus=L"Filesystem error "+std::to_wstring(e.code().value())+L". Check permissions and free space.";
+        }
         catch (...) { storageStatus=L"Storage failed. Check folder access and free space."; }
-        for (const auto& e:pending) logEvent(e.result,e.action,e.detail,e.when);
-        pending.clear();
+        flushActivity();
         if (!success) {
-            logEvent(Outcome::Failed,running==Maintenance?L"Daily maintenance":L"Database operation",storageStatus);
+            logEvent(Outcome::Failed,operation(running),storageStatus);
             notice=storageStatus;
             if (running!=Maintenance) warn(storageStatus);
         }
@@ -429,7 +463,10 @@ struct Window {
         if (!locationIssue(saved).empty() || !outsideMedia(saved,storage->database()) ||
             !outsideMedia(saved,storage->backupFolder())) return;
         try { runStorage(Maintenance); }
-        catch (...) { storageStatus=L"Could not start daily maintenance."; }
+        catch (...) {
+            storageStatus=L"Could not start daily maintenance.";
+            logEvent(Outcome::Failed,operation(Maintenance),storageStatus);
+        }
     }
     void storageAction(int id) {
         try {
@@ -450,6 +487,7 @@ struct Window {
                 if (ask(L"Remove activity entries older than 30 days from both views? This only affects the activity log.")) {
                     notice=std::to_wstring(storage->purge())+L" old entries removed";
                     eventOffset=0;
+                    logEvent(Outcome::Completed,operation(id),notice);
                 }
                 return;
             }
@@ -465,20 +503,16 @@ struct Window {
             if (id==ReadDecisions) {
                 if (!ask(L"Import the selected decisions? Each conflict will be presented separately.")) return;
                 int n=storage->importDecisions(path,[&](const Decision& old,const Decision& next) {
-                    auto describe=[](const Decision& d) {
-                        return d.title+L" / "+d.provider+L" "+d.providerId+L" / "+d.choice;
-                    };
-                    auto text=L"Replace this identification?\n"+old.key+L"\nSaved: "+describe(old)+L"\nImport: "+describe(next);
-                    if (text.size()>190) { warn(L"Conflict is too long for review here. Existing decision retained."); return false; }
-                    return ask(text);
+                    return reviewConflict(old,next);
                 });
                 notice=std::to_wstring(n)+L" decisions imported";
                 logEvent(Outcome::Completed,L"Decision import",notice);
             } else runStorage(id,path);
         } catch (const StorageError& e) {
-            logEvent(Outcome::Failed,L"Storage request",e.message);
-            warn(e.message);
-        } catch (...) { warn(L"Cannot complete the database request. Check access and available space."); }
+            failure(id,e.message);
+        } catch (const fs::filesystem_error& e) {
+            failure(id,L"Filesystem error "+std::to_wstring(e.code().value())+L". Check folder access.");
+        } catch (...) { failure(id,L"Cannot complete the database request. Check access and available space."); }
     }
 
     void overview() {
@@ -809,7 +843,19 @@ struct Window {
         Window* window;
         Text text;
         bool question, recovery;
+        Text existing{}, incoming{};
     };
+    bool reviewConflict(const Decision& old,const Decision& next) {
+        auto describe=[](const Decision& d) {
+            return L"Title: "+d.title+L"\r\nProvider: "+d.provider+
+                   L"\r\nProvider ID: "+d.providerId+L"\r\nChoice: "+d.choice;
+        };
+        Prompt p{this,old.key,true,false,describe(old),describe(next)};
+        auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(104),
+                                    hwnd,dialogProc,LPARAM(&p));
+        if (result==-1) throw StorageError{L"Cannot display the complete conflict. Import canceled."};
+        return result==IDYES;
+    }
     static INT_PTR CALLBACK dialogProc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) {
         auto p=reinterpret_cast<Prompt*>(GetWindowLongPtrW(dialog,DWLP_USER));
         if (msg==WM_INITDIALOG) {
@@ -818,8 +864,18 @@ struct Window {
             SendMessageW(dialog,WM_SETICON,ICON_SMALL,LPARAM(appIcon()));
             BOOL dark=p->window->colors[Surface]==RGB(24,32,43);
             DwmSetWindowAttribute(dialog,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
-            SetDlgItemTextW(dialog,1001,p->text.c_str());
-            if (!p->recovery) {
+            if (!p->existing.empty()) {
+                int id=1001;
+                for (auto value:{&p->text,&p->existing,&p->incoming}) {
+                    auto edit=GetDlgItem(dialog,id++);
+                    SendMessageW(edit,EM_SETLIMITTEXT,200000,0);
+                    if (!SetWindowTextW(edit,value->c_str()) || caption(edit)!=*value) {
+                        EndDialog(dialog,-1);
+                        return TRUE;
+                    }
+                }
+            } else SetDlgItemTextW(dialog,1001,p->text.c_str());
+            if (!p->recovery && p->existing.empty()) {
                 SetWindowTextW(dialog,p->question?L"MOP — Confirm change":L"MOP — Check settings");
                 if (!p->question) {
                     ShowWindow(GetDlgItem(dialog,IDYES),SW_HIDE);
@@ -897,9 +953,10 @@ struct Window {
                              Text(choice==1002?L"the selected export":L"default settings")+
                              L"? MOP will restart in Dry Run.")) continue;
                     recover(config,next);
+                    logEvent(Outcome::Completed,operation(Recovery),L"Previous settings preserved");
                     deferred=choice==1003;
                 } catch (...) {
-                    warn(L"Recovery failed. Check the export, file permissions and free space. The original settings were preserved.");
+                    failure(Recovery,L"Recovery failed. Check the export, file permissions and free space. The original settings were preserved.");
                 }
             }
         }
@@ -923,18 +980,18 @@ struct Window {
             if (locationIssue(saved).empty()) logEvent(Outcome::Completed,L"Dry Run enabled");
         } catch (...) {
             notice=L"Dry Run active for this session only";
-            warn(L"Dry Run is active now, but could not be saved. Check the settings file and permissions. The next launch may restore Live mode.");
+            failure(Dry,L"Dry Run is active now, but could not be saved. Check the settings file and permissions. The next launch may restore Live mode.");
         }
     }
     bool persist(const Settings& next) {
         auto issue=validate(next);
-        if (!issue.empty()) { warn(issue); return false; }
+        if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
             !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 2 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
-                warn(L"Settings changed outside this window. Restart before saving.");
+                failure(Apply,L"Settings changed outside this window. Restart before saving.");
                 return false;
             }
             save(config,next,hadConfig);
@@ -945,7 +1002,7 @@ struct Window {
                 logEvent(Outcome::Completed,L"Settings saved",saved.on(L"dry")?L"Dry Run":L"Live mode");
             return true;
         } catch (...) {
-            warn(L"Could not save settings. Check file permissions and available space. Existing settings were preserved.");
+            failure(Apply,L"Could not save settings. Check file permissions and available space. Existing settings were preserved.");
             return false;
         }
     }
@@ -959,6 +1016,7 @@ struct Window {
         dlg.lpstrDefExt=L"settings";
         dlg.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_DONTADDTORECENT|(importing?OFN_FILEMUSTEXIST:0);
         if (importing?GetOpenFileNameW(&dlg):GetSaveFileNameW(&dlg)) return name;
+        if (CommDlgExtendedError()) throw StorageError{L"Windows could not open the settings file dialog."};
         return {};
     }
     void transfer(bool importing) {
@@ -972,13 +1030,23 @@ struct Window {
             draft=std::move(candidate);
             index=0;
             notice=L"Imported for review. Save to apply.";
+            logEvent(Outcome::Completed,operation(Import),L"Loaded for review");
         } else {
             if (upperExtension(name)!=L".SETTINGS" || identityConfig(name)) {
-                warn(L"Choose a new .settings file separate from startup settings.");
+                failure(Export,L"Choose a new .settings file separate from startup settings.");
+                return;
+            }
+            if (!outsideMedia(saved,name) || !outsideMedia(draft,name)) {
+                failure(Export,L"Choose a location outside configured media folders.");
+                return;
+            }
+            if (fs::exists(name)) {
+                failure(Export,L"The destination already exists. Choose a new filename.");
                 return;
             }
             save(name,draft,false);
             notice=L"Settings exported";
+            logEvent(Outcome::Completed,operation(Export),notice);
         }
     }
     static Text upperExtension(const fs::path& path) {
@@ -1082,7 +1150,9 @@ struct Window {
         case Revert: draft=saved; index=0; break;
         case Import: case Export:
             try { transfer(id==Import); }
-            catch (...) { warn(L"Could not transfer settings. Use a valid MOP file for import or a new filename for export."); }
+            catch (const StorageError& e) { failure(id,e.message); }
+            catch (...) { failure(id,id==Import?L"Cannot read or validate the selected settings file.":
+                                                 L"Cannot write settings. Check permissions and free space."); }
             break;
         case Dry: {
             if (!saved.on(L"dry")) { enableDryRun(); break; }
@@ -1101,8 +1171,10 @@ struct Window {
             break;
         }
         case Autostart:
-            if (ask(L"Change the Windows sign-in setting for this executable now?") && !changeStartup())
-                warn(L"Could not change startup. An existing entry for a different executable will be preserved.");
+            if (ask(L"Change the Windows sign-in setting for this executable now?")) {
+                if (changeStartup()) logEvent(Outcome::Completed,operation(id));
+                else failure(id,L"Could not change startup. An existing entry for a different executable will be preserved.");
+            }
             break;
         case ShowWindowItem: restore(); return;
         case Quit: SendMessageW(hwnd,WM_CLOSE,0,0); return;

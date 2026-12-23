@@ -38,15 +38,15 @@ The tests use synthetic data. The junction test requires a local NTFS build fold
 
 ## Review Phase 2
 
-MOP uses the Windows SQLite library. The local Data Folder defaults to `%APPDATA%\MediaOrganizer`. On startup MOP creates a new `MOP.sqlite` only when none exists. A failed integrity check opens Recovery and blocks normal database writes. Settings remain editable.
+MOP uses the Windows SQLite library. The local Data Folder defaults to `%APPDATA%\MediaOrganizer`. On startup MOP creates a new `MOP.sqlite` only when none exists. A failed integrity or schema check opens Recovery and blocks normal database writes. MOP refuses to open a live database with multiple hard links. If the main file is missing but a SQLite companion file remains, preserve the entire folder for review. Settings remain editable.
 
 - Under **Settings → Recovery**, change storage locations and restart to apply them. Existing data is not moved automatically. Use an isolated local test directory.
 - Automatic maintenance checks shortly after launch and every 15 minutes while running. It backs up changed data once per local calendar day and keeps seven verified automatic snapshots per inventory in the configured folder. Manual backups have no age limit. Choose a new filename for each manual backup.
 - Restore requires approval and a verified MOP backup. Rebuild starts an empty database after confirmation. Both preserve a separate `.previous.sqlite` copy in the Data Folder. If SQLite companion files prevent replacement, preserve the complete set for review.
-- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation and retains existing decisions unless you approve a conflict. A rebuild offers import. No scans run in this phase.
+- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation. Scroll through both decisions and choose **Keep saved** or **Use imported** for each conflict. A rebuild offers import. No scans run in this phase.
 - **Activity** separates actual operations from simulations. Export the selected view to a new CSV. Both manual and automatic cleanup remove only activity older than 30 days. Protect all database files and exports as private data.
 
-The storage test exercises isolated fixtures, backup rotation, corruption, restore, decision conflicts, CSV export and retention. The window suite covers recovery cancellation and the post-rebuild import offer.
+The storage test exercises isolated fixtures, backup rotation, corruption, restore, decision conflicts, CSV export and retention. The window suite covers recovery cancellation, the post-rebuild import offer, settings exports, a failed restore, activity records and long conflict reviews. The storage fixtures require hard-link support on the test volume.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

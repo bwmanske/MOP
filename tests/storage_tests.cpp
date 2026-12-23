@@ -1,5 +1,6 @@
 #include "storage.h"
 #include <fstream>
+#include <winsqlite/winsqlite3.h>
 #include <iostream>
 #include <stdexcept>
 
@@ -13,6 +14,62 @@ std::string bytes(const fs::path& file) {
     return {std::istreambuf_iterator<char>(in),{}};
 }
 
+void checkRecoveryGuards(const fs::path& dir,Settings s) {
+    auto root=dir/L"Recovery";
+    CHECK(fs::create_directory(root));
+    s.values.at(L"data")=root.wstring();
+    Storage db(s);
+    auto file=db.database();
+    for (auto suffix:{L"-journal",L"-wal",L"-shm"}) {
+        fs::path sidecar=file.wstring()+suffix;
+        std::ofstream(sidecar)<<"preserve";
+        CHECK(rejected([&]{db.open();}));
+        CHECK(!db.ready() && !fs::exists(file) && bytes(sidecar)=="preserve");
+        CHECK(fs::remove(sidecar));
+    }
+    auto copy=root/L"valid.sqlite";
+    {
+        Storage fresh(s);
+        fresh.open();
+        fresh.backup(copy);
+    }
+    auto alias=dir/L"Alias";
+    CHECK(fs::create_directory(alias));
+    fs::create_hard_link(file,alias/L"MOP.sqlite");
+    s.values.at(L"data")=alias.wstring();
+    Storage linked(s);
+    CHECK(rejected([&]{db.open();}) && rejected([&]{linked.open();}));
+    CHECK(rejected([&]{linked.rebuild();}) && rejected([&]{db.restore(copy);}));
+    CHECK(fs::equivalent(file,linked.database()));
+    CHECK(fs::remove(linked.database()));
+    s.values.at(L"data")=root.wstring();
+    for (auto sql:{"DROP TRIGGER changed_decisionsINSERT",
+                   "ALTER TABLE files RENAME COLUMN path TO obsolete",
+                   "DROP INDEX activity_time",
+                   "DROP TRIGGER changed_decisionsUPDATE; CREATE TRIGGER changed_decisionsUPDATE "
+                   "AFTER UPDATE ON decisions BEGIN SELECT 1; END"}) {
+        sqlite3* raw=nullptr;
+        CHECK(sqlite3_open(file.u8string().c_str(),&raw)==SQLITE_OK);
+        CHECK(sqlite3_exec(raw,sql,nullptr,nullptr,nullptr)==SQLITE_OK);
+        CHECK(sqlite3_close(raw)==SQLITE_OK);
+        auto damaged=bytes(file);
+        CHECK(rejected([&]{db.open();}) && !db.ready() && bytes(file)==damaged);
+        auto invalid=root/L"invalid.sqlite";
+        fs::rename(file,invalid);
+        fs::copy_file(copy,file);
+        {
+            Storage live(s);
+            live.open();
+            auto before=bytes(file);
+            CHECK(rejected([&]{live.restore(invalid);}));
+            CHECK(live.ready() && bytes(file)==before);
+        }
+        CHECK(fs::remove(invalid));
+        CHECK(bytes(file)==bytes(copy));
+    }
+    db.open();
+}
+
 int main() try {
     auto dir=fs::current_path()/(L"storage-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     CHECK(fs::create_directory(dir));
@@ -22,6 +79,7 @@ int main() try {
     auto source=dir/L"Incoming";
     s.sources[0].at(L"path")=source.wstring();
     CHECK(fs::create_directory(source));
+    checkRecoveryGuards(dir,s);
     auto example=source/L"example.mkv";
     std::ofstream(example)<<"unchanged";
     auto stamp=fs::last_write_time(example);

@@ -87,6 +87,10 @@ The Windows SQLite library supports a single writer using the rollback journal. 
 
 Recovery verifies the candidate before replacing the database and retains the previous file. Unresolved SQLite companion files stop replacement. A separate decisions file carries title corrections and identification choices. Conflicts retain the saved choice unless explicitly accepted. Activity is stored separately from review decisions. The cleanup cutoff is strictly older than 30 days.
 
+Startup and recovery compare table, index and trigger definitions against a fresh reference schema for the supported version. A missing database with a remaining journal, WAL or shared memory file requires manual review before initialization. The instance lock uses the resolved directory across Windows sessions. Reject live databases with multiple hard links before opening or replacing them.
+
+Activity records identify the operation and use fixed SQLite error descriptions or filesystem error codes to avoid exposing private values. Events awaiting a writable database stay in memory for the current session. Conflict review provides separate scrollable fields for the identifier and both decisions. Keeping the saved decision is the default.
+
 ### Logical records
 
 | Record | Identity and relationships | Information retained |
