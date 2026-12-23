@@ -17,7 +17,7 @@ bool same(const Text& a,const Text& b) {
     return !a.empty() && CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_EQUAL;
 }
 bool episodeConflict(const Evidence& e,const Text& aired) {
-    if (e.episodeTitle.empty() || aired.empty()) return false;
+    if (aired.empty()) return false;
     // The provider formats each episode as E<number> Title (year).
     // Compare names in order without assuming a particular filename separator.
     size_t start=0,from=0;
@@ -28,14 +28,16 @@ bool episodeConflict(const Evidence& e,const Text& aired) {
         auto end=aired.find(L"   /   ",start);
         auto label=aired.substr(start,end-start);
         auto name=clean(label.substr(0,label.rfind(L" (")));
-        if (name.empty() || from>=e.episodeTitle.size()) return true;
-        int pos=FindStringOrdinal(FIND_FROMSTART,e.episodeTitle.c_str()+from,-1,name.c_str(),-1,TRUE);
-        if (pos<0) return true;
-        from+=size_t(pos)+name.size();
+        if (!e.episodeTitle.empty()) {
+            if (name.empty() || from>=e.episodeTitle.size()) return true;
+            int pos=FindStringOrdinal(FIND_FROMSTART,e.episodeTitle.c_str()+from,-1,name.c_str(),-1,TRUE);
+            if (pos<0) return true;
+            from+=size_t(pos)+name.size();
+        }
         if (end==Text::npos) return number!=e.episodes.back();
         start=end+7;
     }
-    return false;
+    return true;
 }
 Text pad(int n) { return (n<10?L"0":L"")+std::to_wstring(n); }
 Text titleYear(Text text,Text& year) {

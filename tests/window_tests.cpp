@@ -360,6 +360,13 @@ void testScanUi(const fs::path& exe) {
         click(h,102);
         CHECK(controlText(h,432)==film.wstring());
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        click(h,443);
+        CHECK(controlText(h,444).find(L"(1)")!=Text::npos);
+        click(h,444);
+        for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
+        CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        click(h,445);
+        CHECK(!GetDlgItem(h,444));
         click(h,420);
         for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
@@ -419,8 +426,11 @@ void testScanUi(const fs::path& exe) {
         CHECK(controlText(h,436)==L"Synthetic description");
         click(h,427);
         CHECK(!GetDlgItem(h,434));
+        click(h,421);
+        for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
         click(h,437);
         CHECK(controlText(h,434).find(L"Épisode")!=Text::npos);
+        CHECK(controlText(h,435).find(L"Past rejection")!=Text::npos);
         click(h,427);
         click(h,428);
         CHECK(controlText(h,433).find(L"Deferred")!=Text::npos);

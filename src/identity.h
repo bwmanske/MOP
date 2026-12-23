@@ -16,7 +16,7 @@ struct Candidate {
     bool complete=false;
     int score=0;
     Text reason;
-    bool conflict=false,rejected=false;
+    bool conflict=false,rejected=false,historical=false;
 };
 struct Lookup {
     Evidence evidence;
@@ -31,8 +31,18 @@ struct Matches {
 struct TitleReview {
     long long file=0,revision=0;
     Text path,key,digest,status,reason,verified,provider,providerId;
+    bool evidenceChanged=false;
     Evidence evidence;
     std::vector<Candidate> items;
+};
+struct TitleSelection {
+    long long file,revision;
+    Text key,path;
+    explicit TitleSelection(const TitleReview& row)
+        :file(row.file),revision(row.revision),key(row.key),path(row.path) {}
+    bool matches(const TitleReview& row) const {
+        return file && file==row.file && revision==row.revision && key==row.key && path==row.path;
+    }
 };
 enum class Choice { Confirm, Reject, Defer, Reconsider };
 bool videoName(const fs::path&);

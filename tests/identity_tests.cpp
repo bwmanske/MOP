@@ -139,6 +139,152 @@ void seriesReview() {
     CHECK(dir.parent_path()==fs::current_path() && dir.filename().wstring().find(L"series-")==0);
     fs::remove_all(dir);
 }
+void reviewRegressions() {
+    const auto base=fs::current_path()/(L"review-"+std::to_wstring(GetTickCount64()));
+    auto src=base/L"source";
+    CHECK(fs::create_directories(src));
+    auto s=defaults();
+    s.values[L"data"]=(base/L"data").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources[0][L"path"]=src.wstring();
+    auto age=[](const fs::path& path) {
+        fs::last_write_time(path,fs::file_time_type::clock::now()-std::chrono::hours(2));
+    };
+    auto scan=[&](Storage& db,int elapsed) {
+        ScanControl c; db.scan(s,ScanMode::Full,-1,c,time(nullptr)+elapsed);
+    };
+    auto episode=src/L"Bridge (2020) S01e01.mkv";
+    std::ofstream(episode)<<"first"; age(episode);
+    int calls=0;
+    auto provider=[&](const Lookup& q) {
+        ++calls;
+        Candidate c;
+        c.provider=q.evidence.tv()?L"TheTVDB":L"TMDB";
+        c.id=q.id.empty()?L"35":q.id;
+        c.title=q.query; c.year=q.year;
+        if (q.evidence.tv()) {
+            c.complete=true;
+            c.episodes=L"E"+std::to_wstring(q.evidence.episodes.at(0))+L" One (2020)";
+        }
+        return Matches{{c},{}};
+    };
+    long long id;
+    {
+        Storage db(s);db.open();scan(db,0);
+        CHECK(db.identify(s,provider)==1);
+        id=db.nextTitle(0,false,L"Accepted");CHECK(id);
+        auto first=db.title(id,s);
+        auto renamed=src/L"Bridge (2020) S01e02.mkv";
+        fs::rename(episode,renamed);
+        scan(db,5);scan(db,720);
+        auto second=db.title(id,s);
+        CHECK(second.evidence.numbering()==L"S01e02" && second.status==L"Pending" && second.items.empty());
+        first.evidence=second.evidence; assess(first,s);
+        CHECK(first.status==L"Review required");
+        CHECK(db.identify(s,provider)==1);
+        auto current=db.title(id,s);
+        CHECK(current.items.at(0).episodes.find(L"E2 ")==0);
+        db.decide(current,Choice::Confirm,0);
+        auto movie=src/L"Bridge (2020).mkv";
+        fs::rename(renamed,movie);
+        scan(db,730);scan(db,1450);
+        auto held=db.title(id,s);
+        CHECK(held.evidenceChanged && held.verified==L"Bridge" && held.items.empty());
+        CHECK(db.nextTitle(0,false,L"Review required")==id);
+        db.identify(s,provider,id);
+        db.decide(db.title(id,s),Choice::Confirm,0);
+        CHECK(!db.title(id,s).evidenceChanged);
+        std::ofstream(movie,std::ios::app)<<"edited";age(movie);
+        scan(db,1500);scan(db,2250);
+        CHECK(db.title(id,s).verified==L"Bridge");
+        db.exportDecisions(base/L"decisions.sqlite");
+        db.rebuild(); CHECK(db.importDecisions(base/L"decisions.sqlite",{})==1);
+        scan(db,2300);
+        id=db.nextTitle(0,false,L"User Verified"); CHECK(id);
+        CHECK(db.title(id,s).provider==L"TMDB");
+        fs::rename(movie,base/L"old.mkv");
+        std::ofstream(movie)<<"different";age(movie);
+        scan(db,2400);scan(db,3100);
+        auto replacement=db.nextTitle(0,false,L"Pending");
+        CHECK(replacement && replacement!=id && db.title(replacement,s).verified.empty());
+        id=replacement;
+        db.identify(s,[](const Lookup& q) {
+            CHECK(q.id==L"876" && q.evidence.tv());
+            return Matches{{},L"Offline"};
+        },id,L"tvdb#876");
+    }
+    {
+        Storage db(s);db.open();
+        CHECK(db.identify(s,[](const Lookup& q) {
+            CHECK(q.id==L"876" && q.evidence.tv());
+            return Matches{};
+        })==1);
+        CHECK(db.title(id,s).status==L"Unidentified");
+        db.identify(s,[](const Lookup& q) {
+            CHECK(q.query==L"Other search" && q.year==L"2012");
+            return Matches{{},L"Offline"};
+        },id,L"Other search (2012)");
+        CHECK(db.identify(s,[](const Lookup& q) {
+            CHECK(q.query==L"Other search" && q.year==L"2012");
+            return Matches{{},L"Offline"};
+        })==1);
+        db.decide(db.title(id,s),Choice::Defer);
+        CHECK(!db.nextTitle(0,false,L"Pending") && db.nextTitle(0,false,L"Deferred")==id);
+        db.identify(s,provider,id);
+        auto old=db.title(id,s);
+        db.decide(old,Choice::Reject,0);
+        db.identify(s,provider,id,L"Alternate (2018)");
+        auto absent=[](const Lookup&){return Matches{{},L"No matching provider record"};};
+        db.identify(s,absent,id);
+        auto history=db.title(id,s);
+        CHECK(history.items.size()==1 && history.items.front().historical && history.items.front().rejected);
+        db.decide(history,Choice::Reconsider,0);
+        CHECK(db.title(id,s).items.empty());
+        bool blocked=false;
+        try { db.decide(old,Choice::Confirm,0); } catch (const StorageError&) { blocked=true; }
+        CHECK(blocked);
+        db.identify(s,provider,id);
+        CHECK(db.title(id,s).status==L"Accepted");
+        s.values[L"accept"]=L"99"; db.titleSettings(s);
+        CHECK(db.nextTitle(0,false,L"Accepted")==0 && db.nextTitle(0,false,L"Recommended")==id);
+        auto other=src/L"Bridge (2020).mp4";
+        std::ofstream(other)<<"second"; age(other);
+        auto third=src/L"River (2019).mkv";
+        std::ofstream(third)<<"third"; age(third);
+        scan(db,3200);
+        CHECK(db.identify(s,provider)==2);
+        auto next=db.nextTitle(id,false,L"Recommended"); CHECK(next);
+        auto last=db.nextTitle(next,false,L"Recommended"); CHECK(last);
+        db.identify(s,absent,id);
+        CHECK(db.summaries().front().unidentified==2);
+        CHECK(db.titleCounts().find(L"2 unidentified")!=Text::npos);
+        auto csv=base/L"count.csv";
+        db.exportSummary(csv);
+        std::ifstream exported(csv);
+        std::string line;
+        CHECK(std::getline(exported,line) && std::getline(exported,line));
+        CHECK(line.find(",Not analyzed,2,Not analyzed,0")!=std::string::npos);
+        CHECK(db.nextTitle(0,false,L"Unidentified")==id);
+        auto one=db.title(id,s); CHECK(one.items.empty());
+        auto two=db.title(next,s),three=db.title(last,s);
+        if (two.items.empty()) std::swap(two,three);
+        CHECK(three.items.empty() && !two.items.empty());
+        db.decide(two,Choice::Confirm,0);
+        std::vector<TitleSelection> group{TitleSelection(one),TitleSelection(two)};
+        calls=0;
+        CHECK(db.identifySelected(s,provider,group)==2 && calls==2);
+        CHECK(db.title(two.file,s).status==L"User Verified");
+        CHECK(db.identifySelected(s,provider,group,[]{return true;})==0 && calls==2);
+        CHECK(db.title(three.file,s).status==L"Recommended");
+        CHECK(db.summaries().front().unidentified==0);
+        group[1].revision++;
+        blocked=false;
+        try { db.identifySelected(s,provider,group); } catch (const StorageError&) {blocked=true;}
+        CHECK(blocked && calls==2);
+    }
+    CHECK(base.parent_path()==fs::current_path() && base.filename().wstring().find(L"review-")==0);
+    fs::remove_all(base);
+}
 void workflow() {
     auto base=fs::current_path()/(L"identity-"+std::to_wstring(GetTickCount64()));
     auto src=base/L"media";
@@ -209,7 +355,7 @@ void workflow() {
 }
 int main() try {
     CHECK(SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED)));
-    parsing(); providers(); workflow(); seriesReview();
+    parsing(); providers(); workflow(); seriesReview(); reviewRegressions();
     RoUninitialize();
     std::cout<<"Identification checks passed\n";
 } catch(const StorageError& e){std::wcerr<<e.message;return 1;}

@@ -27,6 +27,7 @@ enum Command {
     Identify=420, LookupTitle, PrevTitle, NextTitle, PrevMatch, NextMatch, ConfirmTitle,
     RejectTitle, DeferTitle, FilterTitle, StopTitles, SearchTitle, TitlePath, TitleStatus,
     MatchName, MatchReason, Synopsis, ShowRejected, SeriesTitles, Poster, TitleSummary, TestMovie, TestTv,
+    SelectVideo, RefreshGroup, ClearGroup, Rescore,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -383,6 +384,7 @@ struct Window {
     static Text operation(int id) {
         switch (id) {
         case Identify: case LookupTitle: return L"Title identification";
+        case Rescore: return L"Title confidence update";
         case BackupDb: return L"Manual backup";
         case RestoreDb: return L"Database restore";
         case RebuildDb: return L"Database rebuild";
@@ -428,8 +430,9 @@ struct Window {
         if (busy()) return;
         auto db=storage.get();
         bool preview=simulations;
-        task=std::async(std::launch::async,[db,path,id,preview]() -> Text {
+        task=std::async(std::launch::async,[db,path,id,preview,settings=saved]() -> Text {
             switch (id) {
+            case Rescore: db->titleSettings(settings); return L"Title confidence updated";
             case BackupDb: db->backup(path); return L"Manual backup verified";
             case RestoreDb: db->restore(path); return L"Database restored";
             case RebuildDb: db->rebuild(); return L"Empty database created";
@@ -583,6 +586,7 @@ struct Window {
     }
 
     TitleReview reviewed;
+    std::map<long long,TitleSelection> selectedVideos;
     Text searchTitle;
     int matchIndex=0,filterIndex=0;
     bool rejectedView=false;
@@ -615,9 +619,15 @@ struct Window {
             child(Identify,L"Identify pending",w-209,68,179,35);
             label(left,109,width,storage->titleCounts(),Bold,Muted);
             if (reviewed.file) reviewed=storage->title(reviewed.file,saved);
+            if (filterIndex && reviewed.file &&
+                storage->nextTitle(reviewed.file-1,false,titleFilter())!=reviewed.file) resetTitle(0);
             if (!reviewed.file) {
                 resetTitle(storage->nextTitle(0,false,titleFilter()));
                 if (reviewed.file) reviewed=storage->title(reviewed.file,saved);
+            }
+            if (!selectedVideos.empty()) {
+                child(RefreshGroup,L"Refresh selected ("+std::to_wstring(selectedVideos.size())+L")",w-406,557,213,34);
+                child(ClearGroup,L"Clear selection",w-182,557,152,34);
             }
             if (!reviewed.file) {
                 box(left,154,width,124);
@@ -635,6 +645,7 @@ struct Window {
             auto description=reviewed.status+L"   ·   "+(reviewed.verified.empty()?e.title:reviewed.verified)+
                 L"   "+e.year+L"   "+e.numbering()+L"   "+e.edition;
             if (!reviewed.verified.empty()) description+=L"   "+reviewed.provider+L" #"+reviewed.providerId;
+            if (reviewed.evidenceChanged) description=L"Review required   ·   Evidence changed   ·   "+description;
             read(TitleStatus,description,left,184,width);
             label(left,218,width,e.tv()?L"TheTVDB   /   Search series and optional year, or enter #series ID":
                                           L"TMDB   /   Search movie and optional year, or enter #movie ID",Bold);
@@ -652,7 +663,7 @@ struct Window {
             if (matchIndex<int(reviewed.items.size())) {
                 auto& c=reviewed.items[matchIndex];
                 auto summary=c.provider+L" #"+c.id+L"   ·   "+c.title+L"   "+c.year;
-                if (reviewed.verified.empty()) summary+=L"   ·   "+std::to_wstring(c.score)+L"%";
+                if (reviewed.verified.empty() && !c.historical) summary+=L"   ·   "+std::to_wstring(c.score)+L"%";
                 bool art=!posterPath(c).empty();
                 int inset=art?124:0;
                 showPoster=art && posterKey==c.poster && !pixels.empty();
@@ -669,15 +680,17 @@ struct Window {
                 SendMessageW(area,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
                 if (!rejectedView) child(ConfirmTitle,L"Confirm title",218,491,146,35);
                 child(RejectTitle,rejectedView?L"Reconsider":L"Reject",378,491,134,35);
-                if (reviewed.provider==L"TheTVDB") child(SeriesTitles,L"Review series",528,491,152,35);
+                if (reviewed.provider==L"TheTVDB" && !reviewed.evidenceChanged)
+                    child(SeriesTitles,L"Review series",528,491,152,35);
             } else {
-                label(222,323,width-44,rejectedView?L"No rejected matches for this search":
+                label(222,323,width-44,rejectedView?L"No rejected matches for this file revision":
                     reviewed.reason.empty()?L"No suggestions yet":reviewed.reason,Bold);
                 label(222,370,width-44,L"Search by title or provider ID, or identify pending videos together.",Body,Muted);
             }
             if (reviewed.verified.empty()) child(DeferTitle,L"Defer",left,557,118,34);
-            label(336,560,w-377,notice.empty()?storageStatus:notice,Body,Muted);
-            label(left,606,width,L"Lookups send title, year and episode numbers to the provider. Media stays unchanged.",Body,Muted);
+            child(SelectVideo,selectedVideos.count(reviewed.file)?L"Deselect file":L"Select file",332,557,142,34);
+            label(left,595,width,notice.empty()?storageStatus:notice,Body,Muted);
+            label(left,623,width,L"Lookups send title, year and episode numbers to the provider. Media stays unchanged.",Body,Muted);
         } catch (...) { label(205,151,w-252,L"Cannot read titles. Check the inventory and scan again.",Bold,Warning); }
     }
     void titleAction(int id) {
@@ -685,6 +698,10 @@ struct Window {
         if (!available()) return;
         try {
             if (id==TitleSummary) { page=Review; filterIndex=0; resetTitle(0); }
+            else if (id==SelectVideo && reviewed.file) {
+                if (!selectedVideos.erase(reviewed.file)) selectedVideos.emplace(reviewed.file,TitleSelection(reviewed));
+            }
+            else if (id==ClearGroup) selectedVideos.clear();
             else if (id==FilterTitle) { filterIndex=(filterIndex+1)%9; resetTitle(0); }
             else if (id==PrevTitle || id==NextTitle) {
                 auto next=storage->nextTitle(reviewed.file,id==PrevTitle,titleFilter());
@@ -696,10 +713,15 @@ struct Window {
                     matchIndex=(matchIndex+(id==PrevMatch?n-1:1))%n;
                     if (reviewed.items[matchIndex].rejected==rejectedView) break;
                 }
-            } else if (id==Identify || id==LookupTitle || id==TestMovie || id==TestTv || id==Poster) {
+            } else if (id==Identify || id==LookupTitle || id==TestMovie || id==TestTv || id==Poster || id==RefreshGroup) {
                 if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database() ||
                     !locationIssue(saved).empty()) { warn(L"Check saved locations and restart first."); return; }
                 auto target=id==LookupTitle?reviewed.file:0;
+                std::vector<TitleSelection> group;
+                if (id==RefreshGroup) {
+                    for (auto& pair:selectedVideos) group.push_back(pair.second);
+                    if (group.empty()) return;
+                }
                 auto artwork=id==Poster?reviewed.items.at(matchIndex):Candidate{};
                 auto term=target?searchTitle:Text{};
                 stopTitles=false;
@@ -709,7 +731,7 @@ struct Window {
                     return !stopTitles;
                 });
                 if (id!=Poster) { matchIndex=0; rejectedView=false; }
-                task=std::async(std::launch::async,[this,settings=saved,target,term,id,artwork]() -> Text {
+                task=std::async(std::launch::async,[this,settings=saved,target,term,id,artwork,group=std::move(group)]() -> Text {
                     if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) throw StorageError{L"Cannot start metadata services."};
                     struct Apartment { ~Apartment(){RoUninitialize();} } apartment;
                     if (id==Poster) {
@@ -725,7 +747,9 @@ struct Window {
                         if (!result.error.empty()) throw StorageError{result.error};
                         return id==TestTv?L"TheTVDB connected":L"TMDB connected";
                     }
-                    int n=storage->identify(settings,provider,target,term,[this]{return stopTitles.load();});
+                    auto stop=[this]{return stopTitles.load();};
+                    int n=id==RefreshGroup?storage->identifySelected(settings,provider,group,stop):
+                                           storage->identify(settings,provider,target,term,stop);
                     return Text(stopTitles?L"Stopped after ":L"Checked ")+std::to_wstring(n)+L" videos. See Review for results.";
                 });
                 running=Identify;
@@ -1340,7 +1364,7 @@ struct Window {
         }
     }
     bool persist(const Settings& next) {
-        if (scanning || running==Identify) { warn(L"Stop the current task before changing settings."); return false; }
+        if (busy()) { warn(L"Wait for the current task to finish before saving settings."); return false; }
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
@@ -1353,11 +1377,21 @@ struct Window {
             }
             save(config,next,hadConfig);
             hadConfig=true;
+            bool rescore=false;
+            for (auto key:{L"accept",L"recommend",L"candidate"})
+                rescore|=saved.values.at(key)!=next.values.at(key);
             disk=saved=next;
-            if (available()) storage->titleSettings(saved);
             notice=L"Settings saved";
             if (storage && outsideMedia(saved,storage->database()))
                 logEvent(Outcome::Completed,L"Settings saved",saved.on(L"dry")?L"Dry Run":L"Live mode");
+            if (available()) {
+                try {
+                    if (rescore) runStorage(Rescore);
+                    else storage->titleSettings(saved);
+                } catch (...) {
+                    warn(L"Settings saved. Restart to refresh title filters.");
+                }
+            }
             return true;
         } catch (...) {
             failure(Apply,L"Could not save settings. Check file permissions and available space. Existing settings were preserved.");
@@ -1467,7 +1501,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
-        if (id>=Identify && id<=TestTv) { titleAction(id); return; }
+        if (id>=Identify && id<=ClearGroup) { titleAction(id); return; }
         if (id>=FilesView && id<=FindPath) {
             if (id==FindPath) pathSearch=caption(GetDlgItem(hwnd,SearchTerm));
             else { scanView=id; pathSearch.clear(); }

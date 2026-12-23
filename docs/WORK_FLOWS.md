@@ -71,6 +71,10 @@ Open **Identify titles**. Check candidate posters, years, summaries and the reas
 
 In Phase 3, select **Review → Identify pending** after scanning. **Filter** cycles through pending, unidentified and other review states. Use **Previous file** and **Next file** to move through the selected group. Use **Search** with a title, optional year or `#` and a numeric provider ID. **Load poster** retrieves available artwork. **Reject** suppresses a candidate for the unchanged video. Open **Rejected** and select **Reconsider** to restore it. **Defer** saves the item for later review. **Review series** offers other eligible episodes one at a time after a series confirmation. Duplicate comparison remains deferred.
 
+Choose **Select file** on each video, moving between files with **Next file** and **Previous file**. **Refresh selected** requests fresh results for that group and keeps verified decisions intact. **Deselect file** removes the current item. **Clear selection** resets the group. If a selected file has changed, clear the group and select the files again.
+
+**Identify pending** retries an interrupted manual lookup with the original provider and search terms. **Rejected** includes prior rejections for the current revision even after changing searches. Reconsidering a historical entry lets it appear in a later search. It does not confirm a withdrawn record. If a rename changes the episode evidence, inspect the **Review required** filter, search again and confirm the appropriate result.
+
 ## Screen 3. Season review
 
 The file contains three episodes. The two middle columns show what is on disk in the Plex library and what Plex Media Server recognizes. Episodes 01 and 03 are satisfactory in both. Only episode 02 needs an encode.

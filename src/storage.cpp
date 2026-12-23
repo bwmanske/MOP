@@ -157,7 +157,18 @@ void installTitles(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=4) {
+void installTitleContext(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE title_context(
+            file INTEGER PRIMARY KEY REFERENCES title_work(file) ON DELETE CASCADE,
+            path TEXT NOT NULL, evidence TEXT NOT NULL, retry TEXT,
+            conflict INTEGER NOT NULL DEFAULT 0, policy TEXT NOT NULL DEFAULT '');
+        CREATE INDEX title_lookup ON title_work(lookup);
+        PRAGMA user_version=5;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=5) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -191,6 +202,7 @@ void initialize(Db& db,int version=4) {
     if (version>=2) installScanSchema(db);
     if (version>=3) installTracking(db);
     if (version>=4) installTitles(db);
+    if (version>=5) installTitleContext(db);
     tx.commit();
 }
 
@@ -206,7 +218,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=4) {
+Schema referenceSchema(bool decisionsOnly,int version=5) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -218,11 +230,13 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto legacy=referenceSchema(false,1);
     static const auto second=referenceSchema(false,2);
     static const auto third=referenceSchema(false,3);
+    static const auto fourth=referenceSchema(false,4);
     auto version=scalar(db,"PRAGMA user_version");
-    ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:version==L"3"?third:full),
+    ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
+                         version==L"3"?third:version==L"4"?fourth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -326,11 +340,12 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"4") {
+        if (version!=L"5") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
-            if (version!=L"3") installTracking(*this);
-            installTitles(*this);
+            if (version==L"1" || version==L"2") installTracking(*this);
+            if (version!=L"4") installTitles(*this);
+            installTitleContext(*this);
             check(*this);
             tx.commit();
         }
@@ -380,7 +395,10 @@ void Storage::open() {
     state=std::make_unique<State>(file);
     try {
         state->exec("CREATE TEMP TABLE title_scope(role TEXT,path TEXT,rules TEXT,PRIMARY KEY(role,path))");
+        Transaction tx(*state);
         titleSettings(active);
+        updateTitles(active);
+        tx.commit();
     } catch (...) { state.reset(); throw; }
 }
 
@@ -556,14 +574,15 @@ std::vector<ScanSummary> Storage::summaries() const {
     while (rows.row()) result.push_back({rows.text(),rows.text(1),rows.text(2),rows.number(3),rows.number(4),
         rows.number(5),rows.number(6),rows.number(7),rows.number(8),rows.number(9)});
     Query titles(*state,R"sql(
-        SELECT r.role,r.path,sum(w.status='Pending'),sum(w.status='Unidentified')
+        SELECT r.role,r.path,sum(w.status='Pending' OR ctx.retry IS NOT NULL),sum(w.status='Unidentified')
         FROM title_work w JOIN files f ON f.id=w.file JOIN roots r ON r.id=f.root
+        JOIN title_context ctx ON ctx.file=w.file
         JOIN title_scope scope ON scope.role=r.role AND scope.path=r.path
         JOIN scans sc ON sc.root=r.id AND scope.rules=substr(sc.rules,instr(sc.rules,char(10))+1)
         JOIN sightings obs ON obs.file=f.id AND obs.pass=sc.pass
         WHERE sc.status='Complete' AND obs.old_enough=1 AND f.available=1
-          AND w.status IN ('Pending','Unidentified')
-          AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.identity=w.identity AND d.choice='User Verified')
+          AND (ctx.retry IS NOT NULL OR (w.status IN ('Pending','Unidentified')
+          AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.identity=w.identity AND d.choice='User Verified')))
         GROUP BY r.id
     )sql");
     while (titles.row()) for (auto& summary:result)
@@ -1213,6 +1232,12 @@ constexpr char eligibleTitles[]=R"sql(
 Text rejectedKey(const TitleReview& row,const Candidate& c) {
     return row.key+L"/reject/"+row.digest+L"/"+c.provider+L"/"+c.id;
 }
+Text evidenceKey(const Evidence& e) {
+    return requestFor(e).key()+L"\n"+e.episodeTitle+L"\n"+e.edition+(e.ambiguous?L"\n?":L"");
+}
+Text scorePolicy(const Settings& s) {
+    return s.values.at(L"accept")+L"/"+s.values.at(L"recommend")+L"/"+s.values.at(L"candidate");
+}
 void saveAssessment(const Db& db,const TitleReview& row) {
     Query save(db,"UPDATE title_work SET status=?,likely=?,updated=? WHERE file=? AND revision=?");
     save.bind(1,row.status);
@@ -1229,37 +1254,76 @@ void Storage::updateTitles(const Settings& settings) {
     for (auto& root:scanRoots(settings)) {
         if (root.location==Location::Quarantine) continue;
         Query rows(db,R"sql(
-            SELECT f.id,f.path,v.id,v.digest,p.physical,coalesce(w.identity,'')
+            SELECT f.id,f.path,v.id,v.digest,p.physical,coalesce(w.identity,''),
+                   coalesce(ctx.evidence,''),coalesce(w.revision,0),coalesce(w.lookup,''),
+                   EXISTS(SELECT 1 FROM decisions WHERE identity=w.identity AND choice='User Verified'),
+                   coalesce(ctx.conflict,0)
             FROM roots r JOIN files f ON f.root=r.id JOIN scans sc ON sc.root=r.id
             JOIN sightings t ON t.file=f.id JOIN file_state p ON p.file=f.id
             JOIN revisions v ON v.id=(SELECT max(id) FROM revisions WHERE file=f.id)
             LEFT JOIN title_work w ON w.file=f.id
+            LEFT JOIN title_context ctx ON ctx.file=f.id
             WHERE r.role=? AND r.path=? AND sc.status='Complete' AND f.available=1
               AND t.pass=sc.pass AND t.old_enough=1 AND length(v.digest)=64
-              AND (w.file IS NULL OR w.revision<>v.id)
+              AND (ctx.file IS NULL OR w.revision<>v.id OR ctx.path<>r.path||char(10)||f.path)
         )sql");
         rows.bind(1,root.role()); rows.bind(2,root.path);
         while (rows.row()) {
             fs::path name=rows.text(1);
-            if (!videoName(name)) continue;
-            auto key=rows.text(5);
-            if (key.empty()) key=L"title/"+rows.text(3)+L"/"+rows.text(4);
-            Query add(db,"INSERT OR REPLACE INTO title_work VALUES(?,?,?,'','Pending','',?,'')");
-            add.bind(1,rows.number()); add.bind(2,rows.number(2)); add.bind(3,key);
-            add.bind(4,time(nullptr)); add.row();
+            if (!videoName(name)) {
+                Query drop(db,"DELETE FROM title_work WHERE file=?");
+                drop.bind(1,rows.number()); drop.row();
+                continue;
+            }
+            auto evidence=parseTitle(fs::path(root.path)/name);
+            auto fingerprint=evidenceKey(evidence);
+            auto previous=rows.text(5);
+            auto key=L"title/"+rows.text(3)+L"/"+rows.text(4);
+            bool legacy=rows.text(6).empty() && !previous.empty();
+            bool changed=legacy?(!rows.text(8).empty() && rows.text(8)!=requestFor(evidence).key()):
+                         !previous.empty() && rows.text(6)!=fingerprint;
+            bool revised=rows.number(7)!=rows.number(2);
+            // Rebind a confirmed decision only within the same inventory
+            // record on the same physical file. Replacements get a new ID.
+            if (!previous.empty() && previous!=key && rows.number(9)) {
+                const auto physical=rows.text(4);
+                if (!physical.empty() && previous.size()==key.size() &&
+                    previous.compare(previous.size()-physical.size(),physical.size(),physical)==0) {
+                    Query rebind(db,"UPDATE decisions SET identity=? WHERE identity=? AND choice='User Verified'");
+                    rebind.bind(1,key); rebind.bind(2,previous); rebind.row();
+                } else {
+                    // Leave the original decision intact for manual recovery.
+                    changed=true;
+                }
+            }
+            if (revised || changed || previous!=key) {
+                Query add(db,"INSERT OR REPLACE INTO title_work VALUES(?,?,?,'','Pending','',?,'')");
+                add.bind(1,rows.number()); add.bind(2,rows.number(2)); add.bind(3,key);
+                add.bind(4,time(nullptr)); add.row();
+            }
+            Query context(db,"INSERT INTO title_context(file,path,evidence,conflict,policy) VALUES(?,?,?,?,?) "
+                             "ON CONFLICT(file) DO UPDATE SET path=excluded.path,evidence=excluded.evidence");
+            context.bind(1,rows.number()); context.bind(2,root.path+L"\n"+rows.text(1));
+            context.bind(3,fingerprint); context.bind(4,(changed || rows.number(10)) && rows.number(9));
+            context.bind(5,legacy?Text{}:scorePolicy(settings)); context.row();
         }
     }
+    refreshAssessments();
 }
 
 long long Storage::nextTitle(long long from,bool backwards,const Text& filter) const {
     ensure(ready());
     std::string sql=std::string("SELECT w.file ")+eligibleTitles;
     if (filter==L"User Verified") sql+=" AND d.identity IS NOT NULL";
+    else if (filter==L"Review required") sql+=" AND ((w.status=?1 AND d.identity IS NULL) OR "
+        "EXISTS(SELECT 1 FROM title_context WHERE file=w.file AND conflict=1))";
+    else if (filter==L"Pending") sql+=" AND (w.status='Pending' AND d.identity IS NULL OR "
+        "EXISTS(SELECT 1 FROM title_context WHERE file=w.file AND retry IS NOT NULL))";
     else if (!filter.empty()) sql+=" AND w.status=?1 AND d.identity IS NULL";
     sql+=backwards?" AND w.file<?2 ORDER BY w.file DESC LIMIT 1":
                    " AND w.file>?2 ORDER BY w.file ASC LIMIT 1";
     Query rows(*state,sql.c_str());
-    if (!filter.empty() && filter!=L"User Verified") rows.bind(1,filter);
+    if (!filter.empty() && filter!=L"User Verified" && filter!=L"Pending") rows.bind(1,filter);
     rows.bind(2,backwards && !from?INT64_MAX:from);
     return rows.row()?rows.number():0;
 }
@@ -1267,7 +1331,8 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
     ensure(ready());
     TitleReview row;
     std::string sql=std::string("SELECT r.path,f.path,w.identity,w.status,w.reason,w.revision,v.digest,"
-        "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),w.lookup ")+eligibleTitles+" AND w.file=?";
+        "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),w.lookup,"
+        "coalesce((SELECT conflict FROM title_context WHERE file=w.file),0) ")+eligibleTitles+" AND w.file=?";
     Query info(*state,sql.c_str());
     info.bind(1,fileId);
     if (!info.row()) return row;
@@ -1276,6 +1341,8 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
     row.key=info.text(2); row.status=info.text(3); row.reason=info.text(4);
     row.revision=info.number(5); row.digest=info.text(6);
     row.verified=info.text(7); row.provider=info.text(8); row.providerId=info.text(9);
+    row.evidenceChanged=info.number(11)!=0;
+    if (row.evidenceChanged) row.reason=L"File evidence changed. Check the identification. "+row.reason;
     Query candidates(*state,"SELECT provider,provider_id,title,year,synopsis,poster,alias,episodes,complete "
                             "FROM candidates WHERE lookup=? ORDER BY rowid");
     candidates.bind(1,info.text(10));
@@ -1290,6 +1357,22 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
         row.items.push_back(std::move(c));
     }
     assess(row,settings);
+    // Keep revision-specific history even if a later search or provider
+    // refresh no longer returns the rejected record.
+    auto prefix=row.key+L"/reject/"+row.digest+L"/";
+    Query history(*state,"SELECT title,provider,provider_id FROM decisions WHERE identity>=? AND identity<? "
+                         "AND choice='Rejected' ORDER BY identity");
+    history.bind(1,prefix); history.bind(2,prefix.substr(0,prefix.size()-1)+L"0");
+    while (history.row()) {
+        Candidate c;
+        c.title=history.text(); c.provider=history.text(1); c.id=history.text(2);
+        if (std::any_of(row.items.begin(),row.items.end(),[&](const auto& item){
+            return c.id==item.id && c.provider==item.provider;
+        })) continue;
+        c.historical=c.rejected=true;
+        c.reason=L"Past rejection. Reconsider to allow a new provider search.";
+        row.items.push_back(std::move(c));
+    }
     return row;
 }
 
@@ -1310,8 +1393,15 @@ int Storage::identify(const Settings& settings,const Provider& provider,long lon
         after=id;
         auto row=title(id,settings);
         ensure(row.file!=0,L"Scan this file again before identifying it.");
+        Text term=search;
+        bool retrying=false;
+        if (!fileId) {
+            Query pending(*state,"SELECT retry FROM title_context WHERE file=? AND retry IS NOT NULL");
+            pending.bind(1,id);
+            if (pending.row()) { term=pending.text(); retrying=true; }
+        }
         Lookup request;
-        try { request=requestFor(row.evidence,search); }
+        try { request=requestFor(row.evidence,term); }
         catch (const std::invalid_argument&) { throw StorageError{L"Enter a title with optional year or # followed by a numeric ID."}; }
         auto key=request.key();
         bool cached=false;
@@ -1320,17 +1410,35 @@ int Storage::identify(const Settings& settings,const Provider& provider,long lon
             cache.bind(1,key); cached=cache.row();
         }
         Matches found;
-        bool fetch=!cached || fileId;
+        bool fetch=!cached || fileId || retrying;
         if (fetch && (request.query.empty() && request.id.empty())) {
             found.error=L"Enter a title or provider ID";
         } else if (fetch) {
             flush();
+            if (fileId) {
+                // Save the explicit request before leaving SQLite so a stop
+                // or interrupted network call cannot turn it into a guess.
+                Transaction intent(*state);
+                Query pending(*state,"UPDATE title_context SET retry=? WHERE file=?");
+                pending.bind(1,term); pending.bind(2,id); pending.row();
+                Query hold(*state,"UPDATE title_work SET status='Pending',lookup='',likely='',"
+                                  "reason='Lookup unfinished' WHERE file=?");
+                hold.bind(1,id); hold.row();
+                intent.commit();
+            }
             found=provider(request);
             recordProvider(request.evidence.tv(),found.error.empty());
         }
         if (stop && stop()) break;
         if (!batch) batch=std::make_unique<Transaction>(*state);
-        if (fetch && found.error.empty()) {
+        bool withdrawn=found.error==L"No matching provider record";
+        if (fetch && (found.error.empty() || withdrawn)) {
+            if (withdrawn) found.items.clear();
+            Query invalidate(*state,"UPDATE title_context SET policy='' WHERE file IN "
+                                     "(SELECT file FROM title_work WHERE lookup=?)");
+            invalidate.bind(1,key); invalidate.row();
+            Query clearReason(*state,"UPDATE title_work SET reason='' WHERE lookup=? AND reason<>''");
+            clearReason.bind(1,key); clearReason.row();
             Query store(*state,"INSERT OR REPLACE INTO title_cache VALUES(?,?)");
             store.bind(1,key); store.bind(2,time(nullptr)); store.row();
             for (auto& c:found.items) {
@@ -1340,15 +1448,18 @@ int Storage::identify(const Settings& settings,const Provider& provider,long lon
                 insert.bind(9,c.episodes); insert.bind(10,int(c.complete)); insert.row();
             }
         }
-        bool retry=!found.error.empty() && found.error!=L"No matching provider record" &&
+        bool retry=!found.error.empty() && !withdrawn &&
                    found.error!=L"Enter a title or provider ID";
-        Query update(*state,"UPDATE title_work SET lookup=CASE WHEN ?1 THEN lookup ELSE ?2 END,"
+        Query context(*state,"UPDATE title_context SET retry=CASE WHEN ?1 THEN ?2 ELSE NULL END WHERE file=?3");
+        context.bind(1,retry); context.bind(2,term); context.bind(3,id); context.row();
+        Query update(*state,"UPDATE title_work SET lookup=CASE WHEN ?1 THEN '' ELSE ?2 END,"
                             "status=?3,reason=?4 WHERE file=?5");
         update.bind(1,retry); update.bind(2,key);
         update.bind(3,retry?L"Pending":L"Unidentified"); update.bind(4,found.error); update.bind(5,id); update.row();
         row=title(id,settings);
         if (retry && row.verified.empty()) row.status=L"Pending";
         saveAssessment(*state,row);
+        if (fetch && cached && !retry) refreshAssessments();
         ++count;
         if (fetch || count%64==0) flush();
         if (fileId) break;
@@ -1357,14 +1468,31 @@ int Storage::identify(const Settings& settings,const Provider& provider,long lon
     return count;
 }
 
+int Storage::identifySelected(const Settings& settings,const Provider& provider,
+                              const std::vector<TitleSelection>& selected,const Canceled& stop) {
+    ensure(ready());
+    std::set<long long> seen;
+    for (const auto& item:selected)
+        ensure(seen.insert(item.file).second && item.matches(title(item.file,settings)),
+               L"Selection changed. Clear it and select the files again.");
+    int count=0;
+    for (const auto& item:selected) {
+        if (stop && stop()) break;
+        count+=identify(settings,provider,item.file,{},stop);
+    }
+    return count;
+}
+
 void Storage::decide(const TitleReview& reviewed,Choice action,int index) {
     ensure(ready());
     Transaction tx(*state);
     auto row=title(reviewed.file,active);
-    ensure(row.file && row.key==reviewed.key && row.revision==reviewed.revision &&
+    ensure(TitleSelection(reviewed).matches(row) &&
            row.verified==reviewed.verified,L"This item changed. Review it again.");
     if (action==Choice::Defer) {
         ensure(row.verified.empty(),L"A verified title cannot be deferred.");
+        Query cancel(*state,"UPDATE title_context SET retry=NULL WHERE file=?");
+        cancel.bind(1,row.file); cancel.row();
         row.status=L"Deferred";
     } else {
         ensure(index>=0 && size_t(index)<reviewed.items.size(),L"Choose a candidate first.");
@@ -1372,10 +1500,13 @@ void Storage::decide(const TitleReview& reviewed,Choice action,int index) {
         auto current=std::find_if(row.items.begin(),row.items.end(),[&](const Candidate& c){
             return c.id==item.id && c.provider==item.provider && c.title==item.title && c.episodes==item.episodes;
         });
-        ensure(current!=row.items.end(),L"Candidates changed. Review again.");
+        ensure(current!=row.items.end() && current->historical==item.historical &&
+               current->rejected==item.rejected,L"Candidates changed. Review again.");
         if (action==Choice::Confirm) {
             ensure(!current->rejected,L"Reconsider this candidate before confirming.");
             put(*state,{row.key,current->title,current->provider,current->id,L"User Verified"});
+            Query clear(*state,"UPDATE title_context SET conflict=0,retry=NULL WHERE file=?");
+            clear.bind(1,row.file); clear.row();
         } else {
             ensure(row.provider!=current->provider || row.providerId!=current->id,L"Change the verified choice first.");
             put(*state,{rejectedKey(row,*current),current->title,current->provider,current->id,
@@ -1401,8 +1532,26 @@ void Storage::recordProvider(bool tv,bool success) {
     Query q(*state,"UPDATE provider_health SET ok=?1,success=CASE WHEN ?1>0 THEN ?2 ELSE success END WHERE tv=?3");
     q.bind(1,success?1:-1); q.bind(2,time(nullptr)); q.bind(3,tv); q.row();
 }
+void Storage::refreshAssessments() {
+    auto policy=scorePolicy(active);
+    std::vector<Id> dirty;
+    {
+        Query q(*state,"SELECT file FROM title_context WHERE policy<>?");
+        q.bind(1,policy);
+        while (q.row()) dirty.push_back(q.number());
+    }
+    for (auto id:dirty) {
+        auto row=title(id,active);
+        if (!row.file) continue; // Recheck when this root returns to scope.
+        saveAssessment(*state,row);
+        Query clear(*state,"UPDATE title_context SET policy=? WHERE file=?");
+        clear.bind(1,policy); clear.bind(2,id); clear.row();
+    }
+}
 void Storage::titleSettings(const Settings& settings) {
     ensure(ready());
+    std::unique_ptr<Transaction> tx;
+    if (sqlite3_get_autocommit(state->db)) tx=std::make_unique<Transaction>(*state);
     // Only expose a root when its latest scan used today's exclusions and
     // stability settings. No filesystem queries on the review thread.
     state->exec("DELETE FROM title_scope");
@@ -1418,10 +1567,13 @@ void Storage::titleSettings(const Settings& settings) {
     active.plex=settings.plex;
     for (auto key:{L"accept",L"recommend",L"candidate",L"exclude",L"temporary",L"stable"})
         active.values[key]=settings.values.at(key);
+    refreshAssessments();
+    if (tx) tx->commit();
 }
 Text Storage::titleCounts() const {
     ensure(ready());
-    auto sql=std::string("SELECT count(*),sum(w.status='Pending' AND d.identity IS NULL),"
+    auto sql=std::string("SELECT count(*),sum((w.status='Pending' AND d.identity IS NULL) OR "
+                         "EXISTS(SELECT 1 FROM title_context WHERE file=w.file AND retry IS NOT NULL)),"
                          "sum(w.status='Unidentified' AND d.identity IS NULL),count(d.identity) ")+eligibleTitles;
     Query counts(*state,sql.c_str());
     ensure(counts.row());
@@ -1431,7 +1583,7 @@ Text Storage::titleCounts() const {
 }
 
 std::vector<TitleReview> Storage::seriesMatches(const TitleReview& source) const {
-    ensure(ready() && source.provider==L"TheTVDB" && !source.verified.empty() &&
+    ensure(ready() && !source.evidenceChanged && source.provider==L"TheTVDB" && !source.verified.empty() &&
            !source.evidence.title.empty(),L"Confirm the series first.");
     std::vector<TitleReview> matches;
     Query linked(*state,"SELECT w.file FROM title_work w JOIN candidates c ON w.lookup=c.lookup "
@@ -1439,7 +1591,7 @@ std::vector<TitleReview> Storage::seriesMatches(const TitleReview& source) const
     linked.bind(1,source.providerId); linked.bind(2,source.file);
     while (linked.row()) {
         auto row=title(linked.number(),active);
-        if (!row.file || !row.verified.empty() || row.status==L"Deferred" || row.items.empty() ||
+        if (!row.file || !row.verified.empty() || row.status==L"Deferred" || row.status==L"Pending" || row.items.empty() ||
             row.evidence.ambiguous || row.evidence.year!=source.evidence.year ||
             _wcsicmp(row.evidence.title.c_str(),source.evidence.title.c_str())) continue;
         auto& best=row.items.front();
@@ -1503,6 +1655,10 @@ int Storage::importDecisions(const fs::path& source,const Resolve& confirm) {
     }
     Transaction tx(*state);
     for (const auto& d:accepted) put(*state,d);
+    if (!accepted.empty()) {
+        state->exec("UPDATE title_context SET policy=''");
+        refreshAssessments();
+    }
     tx.commit();
     return int(accepted.size());
 }

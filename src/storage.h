@@ -48,6 +48,7 @@ class Storage {
     fs::path file, backups;
     void checkOutput(const fs::path&) const;
     void replace(const fs::path& source);
+    void refreshAssessments();
 public:
     explicit Storage(const Settings&);
     ~Storage();
@@ -74,6 +75,8 @@ public:
     long long nextTitle(long long from,bool backwards,const Text& filter) const;
     int identify(const Settings&,const Provider&,long long file=0,const Text& search={},
                  const Canceled& stop={});
+    int identifySelected(const Settings&,const Provider&,const std::vector<TitleSelection>&,
+                         const Canceled& stop={});
     void decide(const TitleReview&,Choice,int index=-1);
     std::vector<TitleReview> seriesMatches(const TitleReview&) const;
     void applySeries(const TitleReview&,const std::vector<TitleReview>&);

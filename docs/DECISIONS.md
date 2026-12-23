@@ -297,3 +297,9 @@ The user approved preserving the original inventory ID when the destination is s
 The user approved Phase 2 and its merge into main. Phase 3 is authorized on a new branch from main. Phase 4 requires separate explicit approval. Production access remains on hold.
 
 The user approved movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of user corrections on `feature/phase-3`. Defer duplicate comparison to a later phase.
+
+### Phase 3 pre-merge corrections
+
+The user approved corrections 1–7. Invalidate outdated episode evidence, retain the exact failed request, recover verified decisions after file edits, withdraw unavailable matches, keep filters and counts consistent, preserve rejection history across searches and allow selected-file refresh.
+
+Issue 8 is deferred to the future duplicate comparison phase. At that time, consider a confirmed identification for reuse on a separate copy only when the content match is certain. Preserve separate physical records. This decision does not authorize duplicate comparison, Phase 4 or a merge.

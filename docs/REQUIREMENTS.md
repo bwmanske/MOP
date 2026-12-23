@@ -210,7 +210,7 @@ Use these independently adjustable initial thresholds, subject to validation on 
 - Maintain a searchable history of previous filenames and locations for each active file independently of the 30-day activity log.
 - Reanalyze modified video files while preserving manually confirmed identification information.
 - Treat different content replacing a file at the same path as a new file. Do not inherit the former file's identification based on the path.
-- When a new copy is a certain content match for a manually identified file, automatically apply that confirmed identification to the new copy. Track the physical copies separately.
+- **Deferred to duplicate comparison (Phase 3 review issue 8).** When a new copy is a certain content match for a manually identified file, automatically apply that confirmed identification to the new copy. Track the physical copies separately.
 - Outside Quarantine, automatically remove a missing file's database record once a successful scan of its accessible location confirms absence and any possible relocation has been resolved. Never infer removal from an offline location or incomplete scan. Section 11 governs Quarantine removals.
 - Allow the user to request reidentification or reanalysis for one file or a selected group. Preserve manual identifications until the user explicitly changes them.
 - Remember manually rejected identification candidates for the corresponding file and suppress repeat suggestions on later scans. Let the user view and reconsider those candidates.
