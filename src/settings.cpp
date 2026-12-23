@@ -288,6 +288,7 @@ static Text checkLocations(const Settings& s, bool checkOverlap) {
     return {};
 }
 
+Text locationIdentity(const Text& path) { return identity(path); }
 Text instanceName(const Text& data) {
     Text key=identity(data);
     // Keep directory names out of the session object namespace.

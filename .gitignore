@@ -37,3 +37,6 @@
 !/src/storage.cpp
 !/src/storage.h
 !/tests/storage_tests.cpp
+!/src/scan.h
+!/src/scan.cpp
+!/tests/scan_tests.cpp

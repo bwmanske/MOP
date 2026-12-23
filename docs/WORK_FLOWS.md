@@ -4,7 +4,7 @@
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
-Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage and activity. Scanning and media workflows are deferred. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage and activity. Read-only discovery is in development. Desktop scan controls and media workflows remain inactive. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
 
 | If you want to… | Start here |
 |---|---|

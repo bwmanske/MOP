@@ -13,4 +13,4 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phase 1 is approved. Phase 2 covers SQLite storage, integrity checks, backups, recovery and activity logging. Scanning is deferred and Phase 3 requires explicit approval.
+- Phase 1 is approved. Phase 2 covers SQLite storage, integrity checks, backups, recovery and activity logging. Initial scanning work is authorized within Phase 2. Phase 3 requires explicit approval.

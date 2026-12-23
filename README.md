@@ -43,10 +43,14 @@ MOP uses the Windows SQLite library. The local Data Folder defaults to `%APPDATA
 - Under **Settings → Recovery**, change storage locations and restart to apply them. Existing data is not moved automatically. Use an isolated local test directory.
 - Automatic maintenance checks shortly after launch and every 15 minutes while running. It backs up changed data once per local calendar day and keeps seven verified automatic snapshots per inventory in the configured folder. Manual backups have no age limit. Choose a new filename for each manual backup.
 - Restore requires approval and a verified MOP backup. Rebuild starts an empty database after confirmation. Both preserve a separate `.previous.sqlite` copy in the Data Folder. If SQLite companion files prevent replacement, preserve the complete set for review.
-- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation. Scroll through both decisions and choose **Keep saved** or **Use imported** for each conflict. A rebuild offers import. No scans run in this phase.
+- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation. Scroll through both decisions and choose **Keep saved** or **Use imported** for each conflict. A rebuild offers import. No scans run from the desktop application.
 - **Activity** separates actual operations from simulations. Export the selected view to a new CSV. Both manual and automatic cleanup remove only activity older than 30 days. Protect all database files and exports as private data.
 
 The storage test exercises isolated fixtures, backup rotation, corruption, restore, decision conflicts, CSV export and retention. The window suite covers recovery cancellation, the post-rebuild import offer, settings exports, a failed restore, activity records and long conflict reviews. The storage fixtures require hard-link support on the test volume.
+
+### Scan work in progress
+
+The separate discovery library is exercised by the synthetic `scan_discovery` test. It enumerates Source, Plex and Quarantine directories, skips temporary work and reparse points, and reports cancellation or unavailable roots. Semicolon-separated exclusions accept folder names, relative paths, extensions and wildcard patterns using `*` and `?`. A file old enough for the configured interval still needs download and integrity checks. Discovery does not update the inventory, classify missing files or change media.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

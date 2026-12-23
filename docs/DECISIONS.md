@@ -277,3 +277,7 @@ During Phase 2 a confirmed rebuild starts an empty database, preserves the old f
 ### Phase 2 review
 
 The user approved all five corrections. Validate the complete versioned database structure before accepting a database or backup. Preserve orphaned SQLite companion files and block initialization pending review. Enforce one instance per database, including aliases. Record operation-specific failures and settings exports without sensitive details. Present long decision conflicts in full for manual review. Merging and Phase 3 remain on hold.
+
+### Phase 2 scanning extension
+
+The user authorized starting the deferred scan work separately from publishing the Phase 2 corrections. Begin with read-only discovery using synthetic locations. This does not authorize production access, merging into main or Phase 3.

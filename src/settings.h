@@ -35,6 +35,7 @@ Settings readStartup(const fs::path&);
 void protectStartup(const fs::path&, const Settings& expected);
 Settings load(const fs::path&);
 void save(const fs::path&, const Settings&, bool replace);
+Text locationIdentity(const Text& path);
 Text instanceName(const Text& data);
 bool present(const wchar_t* variable);
 }

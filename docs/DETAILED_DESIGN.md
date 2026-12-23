@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Scanning, Phase 3 and production access remain on hold.
+**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Initial scan implementation is authorized within Phase 2. Phase 3 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -113,6 +113,8 @@ Checkpoint successful subtrees. A disconnected, unreadable or excluded subtree c
 Check integrity at startup. Use consistent database snapshots for daily changed-data backups. Verify a new snapshot before rotating the seven automatic copies. Keep manual backups outside rotation. On corruption, offer recovery from a verified copy or a user-approved rebuild. Preserve settings. After rebuild, offer import of corrections and review conflicts. Reconcile any restored queue with current files before execution.
 
 ## 5. Identification and comparison
+
+**Initial discovery.** Stream relative names, sizes and last-write timestamps from configured Source, Plex and Quarantine roots without reading file contents. Exclude temporary work, apply global and local rules, skip reparse points and distinguish incomplete, canceled and unavailable roots. Age alone does not prove download completion. No observation or absence authorizes a filesystem change.
 
 **Scan sequence.** Prefer basic inventory to expensive analysis. Resolve overlapping mapped and UNC locations, apply exclusions, record reachability and check the stability interval. The default is ten minutes unchanged. An active download remains ineligible even when an individual file looks stable. Reuse results only for unchanged inputs and applicable analysis settings. Schedule visual work separately with its own pause control.
 
