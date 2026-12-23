@@ -366,11 +366,27 @@ void testScanUi(const fs::path& exe) {
         click(h,380);
         checkFile(h,another.filename().wstring());
         CHECK(controlText(h,473)==film.filename().wstring());
+        click(h,403);
+        CHECK(controlText(h,472).find(L"examined")!=Text::npos && !controlText(h,473).empty());
+        click(h,405);
+        CHECK(SendDlgItemMessageW(h,407,WM_SETTEXT,0,LPARAM(L"Another")));
+        click(h,406);
+        CHECK(controlText(h,472).find(L"Another.mp4")!=Text::npos && !GetDlgItem(h,473));
+        click(h,400);
+        CHECK(fs::remove(another));
+        click(h,381);
+        checkFile(h,another.filename().wstring());
+        click(h,401);
+        CHECK(controlText(h,472).find(L"Another.mp4")!=Text::npos);
+        click(h,402);
+        CHECK(!GetDlgItem(h,472));
+        click(h,404);
+        CHECK(controlText(h,472).find(L"Missing")!=Text::npos);
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }
     CHECK(fs::last_write_time(film)==stamp && fs::file_size(film)==9);
-    CHECK(fs::remove(another) && fs::remove(film) && fs::remove(source));
+    CHECK(!fs::exists(another) && fs::remove(film) && fs::remove(source));
     save(config,original,true);
 }
 

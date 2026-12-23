@@ -11,8 +11,8 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/utf-8;/permissive-;/EHsc>")
 add_library(preferences STATIC src/settings.cpp)
 target_include_directories(preferences PUBLIC src)
 target_link_libraries(preferences PUBLIC shell32 ole32 mpr)
-add_library(scan STATIC src/scan.cpp)
-target_link_libraries(scan PUBLIC preferences)
+add_library(scan STATIC src/scan.cpp src/scan_io.cpp)
+target_link_libraries(scan PUBLIC preferences bcrypt)
 add_library(storage STATIC src/storage.cpp)
 target_link_libraries(storage PUBLIC scan winsqlite3)
 add_executable(MOP WIN32 src/main.cpp src/mop.rc)
@@ -23,6 +23,11 @@ if(BUILD_TESTING)
   target_link_libraries(scan_tests PRIVATE scan)
   add_test(NAME scan_discovery COMMAND "${CMAKE_COMMAND}" -E env
     "MOP_TEST_BINARY=$<TARGET_FILE:scan_tests>"
+    powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
+  add_executable(scan_review_tests tests/scan_review_tests.cpp)
+  target_link_libraries(scan_review_tests PRIVATE storage)
+  add_test(NAME scan_review COMMAND "${CMAKE_COMMAND}" -E env
+    "MOP_TEST_BINARY=$<TARGET_FILE:scan_review_tests>"
     powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
   add_executable(inventory_tests tests/inventory_tests.cpp)
   target_link_libraries(inventory_tests PRIVATE storage)

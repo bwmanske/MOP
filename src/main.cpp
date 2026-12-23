@@ -22,6 +22,7 @@ enum Command {
     BackupDb=350, RestoreDb, RebuildDb, WriteDecisions, ReadDecisions,
     Actual, Simulated, Csv, Clean, Older, Newer, Maintenance,
     StartScan=380, FullScan, ResumeScan, PauseScan, PrevRoot, NextRoot, PrevFiles, NextFiles, SummaryCsv, Scheduled,
+    FilesView=400,MissingView,ErrorsView,HistoryView,DetailsView,PathsView,FindPath,SearchTerm,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -221,7 +222,7 @@ struct Window {
         if (d.CtlID==ModeBanner) { paintHeader(d); return; }
         int id=int(d.CtlID);
         bool side=id>=Overview && id<=Preferences;
-        bool selected=(id==Actual && !simulations) || (id==Simulated && simulations) || id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
+        bool selected=(id==scanView) || (id==Actual && !simulations) || (id==Simulated && simulations) || id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
             (id==Dark && draft.on(L"dark")) || (id==Global && !hostView) || (id==Hosts && hostView);
         bool primary=id==Apply || selected;
         Color back=side?(selected?Active:Rail):(primary?Accent:Surface);
@@ -525,17 +526,10 @@ struct Window {
     std::shared_ptr<ScanControl> scanning;
     ULONGLONG scanStarted=0;
     int selectedRoot=-1,inventoryOffset=0;
+    int scanView=FilesView;
+    Text pathSearch;
     Text progress() const {
-        if (!scanning) return storageStatus;
-        auto seconds=(GetTickCount64()-scanStarted)/1000;
-        auto files=scanning->examined.load(), expected=scanning->expected.load();
-        Text estimate=L"   ·   Remaining unknown";
-        if (expected>files && files && seconds)
-            estimate=L"   ·   ~"+std::to_wstring(expected-files)+L" left / ~"+
-                     std::to_wstring((expected-files)*seconds/files)+L" s";
-        return Text(scanning->pause?L"Pausing":L"Scanning")+L"   ·   "+std::to_wstring(files)+
-            L" files   ·   "+std::to_wstring(seconds)+L" s   ·   "+
-            std::to_wstring(seconds?files/seconds:0)+L" files/s"+estimate;
+        return scanning?scanning->progress((GetTickCount64()-scanStarted)/1000):storageStatus;
     }
     void startScan(int id) {
         bool automatic=id==Scheduled;
@@ -627,10 +621,30 @@ struct Window {
                         std::to_wstring(s.missing)+L" missing candidates   ·   "+std::to_wstring(s.errors)+L" errors   ·   "+
                         std::to_wstring(s.deferred)+L" waiting   ·   "+std::to_wstring(s.elapsed)+L" s";
                 readOnly(478,stats,218,279,w-268);
+                const wchar_t* names[]={L"Files",L"Missing",L"Errors",L"History",L"Details",L"Paths"};
+                int width=(w-273)/6;
+                for (int i=0;i<6;++i) child(FilesView+i,names[i],218+i*width,318,width-5,30);
+                if (scanView!=FilesView) {
+                    bool paths=scanView==PathsView;
+                    if (paths) {
+                        child(SearchTerm,pathSearch,218,357,w-405,29,true);
+                        child(FindPath,L"Find path",w-177,356,117,31);
+                    }
+                    int pageSize=paths?5:6;
+                    auto lines=storage->scanReview(root,scanView==ErrorsView?L"Error":names[scanView-FilesView],
+                                                   inventoryOffset,pageSize+1,pathSearch);
+                    int top=paths?396:357;
+                    if (lines.empty()) label(218,top,w-272,L"No matching entries.");
+                    for (int i=0;i<int(lines.size()) && i<pageSize;++i)
+                        readOnly(472+i,lines[i],218,top+i*37,w-268);
+                    if (inventoryOffset) child(PrevFiles,L"Previous",202,601,144,34);
+                    if (int(lines.size())>pageSize) child(NextFiles,L"Next",357,601,134,34);
+                    return;
+                }
                 auto rows=storage->inventory(root,inventoryOffset,7);
                 for (int i=0;i<int(rows.size()) && i<6;++i) {
                     auto& file=rows[i];
-                    int y=320+39*i;
+                    int y=357+37*i;
                     label(218,y,156,!file.available?L"Check location":file.oldEnough?L"Recorded":L"Waiting");
                     readOnly(472+i,file.path,383,y,w-437);
                 }
@@ -648,8 +662,12 @@ struct Window {
             selectedRoot=id==NextRoot?(selectedRoot==count-1?-1:selectedRoot+1):
                          selectedRoot<0?count-1:selectedRoot-1;
             inventoryOffset=0;
-        } else if (id==NextFiles || id==PrevFiles)
-            inventoryOffset=std::max(0,inventoryOffset+(id==NextFiles?6:-6));
+            scanView=FilesView;
+            pathSearch.clear();
+        } else if (id==NextFiles || id==PrevFiles) {
+            int step=scanView==PathsView?5:6;
+            inventoryOffset=std::max(0,inventoryOffset+(id==NextFiles?step:-step));
+        }
         else if (id==SummaryCsv) storageAction(id);
         else { startScan(id); return; }
         refresh();
@@ -1251,6 +1269,13 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=FilesView && id<=FindPath) {
+            if (id==FindPath) pathSearch=caption(GetDlgItem(hwnd,SearchTerm));
+            else { scanView=id; pathSearch.clear(); }
+            inventoryOffset=0;
+            refresh();
+            return;
+        }
         if (id>=StartScan && id<=SummaryCsv) { scanCommand(id); return; }
         if (id>=BackupDb && id<=Newer) { storageAction(id); refresh(); return; }
         if (id>=Overview && id<=Preferences) {

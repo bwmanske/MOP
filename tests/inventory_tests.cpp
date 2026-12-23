@@ -49,8 +49,18 @@ int main() try {
         db.open();
         db.remember(decision);
     }
+    // Upgrade a previous scan database with a real decision still present.
+    query(dbFile,"DROP TABLE scan_history;DROP TABLE scan_details;DROP TABLE scan_progress;DROP TABLE file_state;"
+                 "DROP INDEX digest_lookup;PRAGMA user_version=2;");
+    {
+        Storage prior(s);
+        prior.open();
+        CHECK(prior.decisions().at(0)==decision);
+        CHECK(query(dbFile,"PRAGMA user_version")==3);
+    }
     // Recreate the exact version 1 structure, including the existing decision.
-    query(dbFile,"DROP TABLE sightings;DROP TABLE checkpoints;DROP TABLE scans;"
+    query(dbFile,"DROP TABLE scan_history;DROP TABLE scan_details;DROP TABLE scan_progress;DROP TABLE file_state;DROP INDEX digest_lookup;"
+                 "DROP TABLE sightings;DROP TABLE checkpoints;DROP TABLE scans;"
                  "DROP INDEX revision_file;PRAGMA user_version=1;");
     {
         Storage db(s);
@@ -70,7 +80,7 @@ int main() try {
         CHECK(retry.total==1 && summary(db,L"Plex").status==L"Complete");
         CHECK(!db.scanDue(s,now+600));
     }
-    CHECK(query(dbFile,"PRAGMA user_version")==2);
+    CHECK(query(dbFile,"PRAGMA user_version")==3);
     {
         Storage db(s);
         db.open();
@@ -97,7 +107,9 @@ int main() try {
         fs::rename(film,src/L"Renamed.mkv");
         ScanControl full;
         db.scan(s,ScanMode::Full,0,full,later);
-        CHECK(summary(db,L"Source").missing==1 && db.inventory(root,0,5).size()==2);
+        CHECK(summary(db,L"Source").missing==0 && db.inventory(root,0,5).size()==1);
+        CHECK(db.scanReview(root,L"Paths",0,10,L"Café").size()==1);
+        CHECK(db.scanReview(root,L"History",0,10).size()>=4);
         CHECK(db.decisions().at(0)==decision);
         db.exportSummary(dir/L"summary.csv");
         CHECK(fs::file_size(dir/L"summary.csv")>100);
@@ -106,7 +118,8 @@ int main() try {
         db.scan(s,ScanMode::Incremental,0,pause,later);
         CHECK(summary(db,L"Source").status==L"Paused");
     }
-    CHECK(query(dbFile,"SELECT count(*) FROM revisions")==3);
+    CHECK(query(dbFile,"SELECT count(*) FROM revisions")==2);
+    CHECK(query(dbFile,"SELECT count(*) FROM files")==1);
     {
         Storage db(s);
         db.open();
@@ -137,8 +150,9 @@ int main() try {
         ScanControl restart;
         db.scan(s,ScanMode::Due,-1,restart,now+2);
         CHECK(restart.examined>0 && restart.examined<321);
+        CHECK(restart.credited>0 && restart.credited+restart.processed==321);
         CHECK(summary(db,L"Source").examined==321 && summary(db,L"Source").added==320);
-        CHECK(db.inventory(root,0,500).size()==322 && db.decisions()[0]==decision);
+        CHECK(db.inventory(root,0,500).size()==321 && db.decisions()[0]==decision);
         CHECK(!db.scanDue(s,now+10));
     }
     CHECK(query(dbFile,"SELECT count(*) FROM checkpoints")==0);
@@ -149,7 +163,7 @@ int main() try {
         ScanControl remapped;
         db.scan(s,ScanMode::Incremental,0,remapped);
         CHECK(summary(db,L"Source").status==L"Location changed" && remapped.examined==0);
-        CHECK(db.inventory(root,0,500).size()==322);
+        CHECK(db.inventory(root,0,500).size()==321);
         CHECK(db.decisions().at(0)==decision);
     }
     CHECK(dir.parent_path()==fs::current_path() && dir.filename().wstring().find(L"inventory-")==0);

@@ -283,3 +283,7 @@ The user approved all five corrections. Validate the complete versioned database
 The user authorized starting the deferred scan work separately from publishing the Phase 2 corrections. Begin with read-only discovery using synthetic locations. This does not authorize production access, merging into main or Phase 3.
 
 The user authorized desktop integration, persistent inventory updates, scheduling and resume on the existing scan branch. Phase 3 and merging remain on hold. The implementation uses minutes per Source or Plex folder, resumes interrupted work automatically and preserves deliberate pauses until the user resumes.
+
+### Scan review corrections
+
+The user approved all eight scan review recommendations. Pin the location before saving observations, detect replacements, preserve identity through confirmed moves, restart the stability interval on observed changes and protect deliberately skipped links without retry loops. Account for resumed progress, enforce CPU and network budgets and retain selectable scan history with missing candidates and errors. Remain on the scan branch. Merging, Phase 3 and production access remain unauthorized.

@@ -23,6 +23,9 @@ struct StorageError { Text message; };
 enum class ScanMode { Due, Incremental, Full, Resume };
 struct ScanControl {
     std::atomic<bool> pause{false}, interrupt{false};
+    std::atomic<long long> credited{0}, previousSeconds{0}, processed{0};
+    std::atomic<bool> estimating{false};
+    Text progress(unsigned long long seconds) const;
     std::atomic<long long> examined{0}, expected{0}, completed{0}, total{0};
 };
 struct ScanSummary {
@@ -62,6 +65,8 @@ public:
     void scan(const Settings&,ScanMode,int selected,ScanControl&,time_t now=std::time(nullptr));
     std::vector<ScanSummary> summaries() const;
     std::vector<InventoryItem> inventory(const ScanRoot&,int offset,int limit) const;
+    std::vector<Text> scanReview(const ScanRoot&,const Text& category,int offset,int limit,
+                                 const Text& search=L"") const;
     void exportSummary(const fs::path&) const;
     void remember(const Decision&);
     std::vector<Decision> decisions() const;

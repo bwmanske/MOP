@@ -59,7 +59,9 @@ struct Search {
 void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
           std::uint64_t cutoff,const Observe& observe,const Canceled& canceled,const Checkpoints& checkpoints) {
     const auto& root=result.root;
+    fs::path current;
     auto fail=[&](DWORD code,bool unavailable) {
+        result.issues.push_back({current.wstring(),L"Windows error "+std::to_wstring(code)});
         if (!result.errors++) result.firstError=code;
         result.state=unavailable?ScanState::Unavailable:ScanState::Incomplete;
     };
@@ -72,6 +74,7 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
     std::vector<Step> pending(1);
     while (!pending.empty()) {
         if (stop()) return;
+        if (checkpoints.charge && !checkpoints.charge(512)) { result.state=ScanState::Canceled; return; }
         auto step=std::move(pending.back());
         pending.pop_back();
         const auto& parent=step.path;
@@ -81,6 +84,7 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
             continue;
         }
         if (checkpoints.completed.count(parent.wstring())) continue;
+        current=parent;
         auto dir=parent.empty()?root:root/parent;
         if (!temporary.empty() && locationIdentity(dir.wstring()).find(temporary)==0) {
             ++result.excluded;
@@ -97,7 +101,8 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
         }
         if (attributes&FILE_ATTRIBUTE_REPARSE_POINT) {
             ++result.skippedLinks;
-            result.state=ScanState::Incomplete;
+            result.protectedPaths.push_back(parent.wstring());
+            if (parent.empty()) result.state=ScanState::Incomplete;
             continue;
         }
         WIN32_FIND_DATAW item{};
@@ -114,12 +119,14 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
         do {
             if (stop()) return;
             if (!wcscmp(item.cFileName,L".") || !wcscmp(item.cFileName,L"..")) continue;
+            if (checkpoints.charge && !checkpoints.charge(256)) { result.state=ScanState::Canceled; return; }
             auto relative=parent/item.cFileName;
+            current=relative;
             bool directory=(item.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
             if (rules.skip(root,relative,directory)) { ++result.excluded; continue; }
             if (item.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) {
                 ++result.skippedLinks;
-                result.state=ScanState::Incomplete;
+                result.protectedPaths.push_back(relative.wstring());
                 continue;
             }
             if (directory) { pending.push_back({relative}); continue; }
@@ -138,10 +145,17 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
                 modified=ticks(fresh.ftLastWriteTime);
                 size=(std::uint64_t(fresh.nFileSizeHigh)<<32)|fresh.nFileSizeLow;
             }
+            Observation itemInfo{relative,size,modified,modified!=0 && modified<=cutoff};
+            if (checkpoints.inspect) {
+                auto error=checkpoints.inspect(itemInfo);
+                if (error==ERROR_CANCELLED) { result.state=ScanState::Canceled; return; }
+                if (error) { fail(error,false); continue; }
+            }
             ++result.observed;
-            observe(result,{relative,size,modified,modified!=0 && modified<=cutoff});
+            observe(result,itemInfo);
         } while (FindNextFileW(search.handle,&item));
         DWORD code=GetLastError();
+        current=parent;
         if (code!=ERROR_NO_MORE_FILES) fail(code,false);
     }
 }
