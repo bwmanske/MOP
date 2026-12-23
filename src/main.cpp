@@ -599,18 +599,21 @@ struct Window {
             if (selectedRoot<0) {
                 label(218,282,w-268,L"Latest results by folder   ·   Select Next to inspect the inventory",Bold);
                 if (inventoryOffset>=int(locations.size())) inventoryOffset=0;
-                int y=326;
-                for (int i=inventoryOffset;i<std::min(inventoryOffset+6,int(locations.size()));++i) {
+                int y=315;
+                for (int i=inventoryOffset;i<std::min(inventoryOffset+4,int(locations.size()));++i) {
                     auto& root=locations[i];
                     Text state=L"Not scanned";
                     for (auto& s:summaries) if (root.path==s.path && root.role()==s.role)
-                        state=s.status+L"   ·   "+std::to_wstring(s.examined)+L" files";
-                    label(218,y,228,state,Bold);
-                    label(454,y,w-512,root.path);
-                    y+=41;
+                        state=s.status+L"   ·   "+std::to_wstring(s.examined)+L" examined   ·   "+
+                            std::to_wstring(s.added)+L" new   ·   "+std::to_wstring(s.modified)+L" modified   ·   "+
+                            std::to_wstring(s.missing)+(s.missing==1?L" missing candidate":L" missing candidates")+
+                            L"   ·   "+std::to_wstring(s.errors)+(s.errors==1?L" error":L" errors");
+                    label(218,y,w-268,root.role()+L"   /   "+root.path,Bold);
+                    readOnly(472+i-inventoryOffset,state,218,y+27,w-268);
+                    y+=66;
                 }
                 if (inventoryOffset) child(PrevFiles,L"Previous folders",202,601,144,34);
-                if (inventoryOffset+6<int(locations.size())) child(NextFiles,L"More folders",357,601,134,34);
+                if (inventoryOffset+4<int(locations.size())) child(NextFiles,L"More folders",357,601,134,34);
                 if (locations.empty()) label(218,328,w-270,L"Add Source or Plex folders in Settings first.");
             } else {
                 auto& root=locations[selectedRoot];
@@ -665,7 +668,7 @@ struct Window {
             scanView=FilesView;
             pathSearch.clear();
         } else if (id==NextFiles || id==PrevFiles) {
-            int step=scanView==PathsView?5:6;
+            int step=selectedRoot<0?4:scanView==PathsView?5:6;
             inventoryOffset=std::max(0,inventoryOffset+(id==NextFiles?step:-step));
         }
         else if (id==SummaryCsv) storageAction(id);

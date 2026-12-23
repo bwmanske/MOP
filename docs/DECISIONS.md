@@ -287,3 +287,7 @@ The user authorized desktop integration, persistent inventory updates, schedulin
 ### Scan review corrections
 
 The user approved all eight scan review recommendations. Pin the location before saving observations, detect replacements, preserve identity through confirmed moves, restart the stability interval on observed changes and protect deliberately skipped links without retry loops. Account for resumed progress, enforce CPU and network budgets and retain selectable scan history with missing candidates and errors. Remain on the scan branch. Merging, Phase 3 and production access remain unauthorized.
+
+### Final Phase 2 scan review
+
+The user approved preserving the original inventory ID when the destination is scanned first or another file takes the original path. Preserve independently reviewed records and hold ambiguous matches for review. Show readable dates in History and Paths, match accented letters across case differences, and display new, modified and missing counts for each folder in the summary. Merging and Phase 3 remain on hold.

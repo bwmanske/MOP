@@ -272,8 +272,29 @@ std::vector<Decision> readDecisions(const Db& db) {
 }
 } // namespace
 
+// SQLite's built-in lower() only folds ASCII. Compare literal Windows paths
+// before pagination, preserving diacritics and treating wildcard characters literally.
+static void pathContains(sqlite3_context* context,int,sqlite3_value** args) {
+    auto path=static_cast<const wchar_t*>(sqlite3_value_text16(args[0]));
+    auto term=static_cast<const wchar_t*>(sqlite3_value_text16(args[1]));
+    if (!path || !term) { sqlite3_result_error_nomem(context); return; }
+    sqlite3_result_int(context,!term[0] || FindStringOrdinal(FIND_FROMSTART,path,-1,term,-1,TRUE)>=0);
+}
+
+static Text displayTime(time_t when) {
+    tm calendar{};
+    wchar_t stamp[32]{};
+    if (!localtime_s(&calendar,&when) && wcsftime(stamp,32,L"%Y-%m-%d %H:%M:%S",&calendar))
+        return stamp;
+    if (!gmtime_s(&calendar,&when) && wcsftime(stamp,32,L"%Y-%m-%d %H:%M:%S UTC",&calendar))
+        return stamp;
+    return L"Time unavailable";
+}
+
 struct Storage::State : Db {
     explicit State(const fs::path& path):Db(path,true) {
+        checkSql(sqlite3_create_function(db,"path_contains",2,SQLITE_UTF16|SQLITE_DIRECTONLY,
+                                        nullptr,pathContains,nullptr,nullptr));
         exec("PRAGMA foreign_keys=ON");
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
@@ -478,11 +499,7 @@ std::vector<Event> Storage::events(int offset,int limit,bool simulated) const {
     q.bind(3,offset);
     std::vector<Event> rows;
     while (q.row()) {
-        time_t when=q.number();
-        tm local{};
-        wchar_t stamp[32]{};
-        ensure(!localtime_s(&local,&when) && wcsftime(stamp,32,L"%Y-%m-%d %H:%M:%S",&local));
-        rows.push_back({stamp,q.text(1),q.text(2),q.text(3)});
+        rows.push_back({displayTime(q.number()),q.text(1),q.text(2),q.text(3)});
     }
     return rows;
 }
@@ -524,15 +541,15 @@ std::vector<Text> Storage::scanReview(const ScanRoot& root,const Text& category,
                                        const Text& search) const {
     ensure(ready() && offset>=0 && limit>0);
     const char* sql=category==L"History"?R"sql(
-        SELECT coalesce(datetime(h.finished,'unixepoch','localtime'),h.finished)||'   # '||h.pass||'   '||h.status||
+        SELECT h.finished,'   # '||h.pass||'   '||h.status||
             '   '||h.examined||' examined   '||h.added||' new   '||h.modified||' modified   '||
             h.missing||' missing   '||h.errors||' errors   '||h.elapsed||' s'
         FROM scan_history h JOIN roots r ON r.id=h.root WHERE r.role=?1 AND r.path=?2
         ORDER BY h.pass DESC LIMIT ?3 OFFSET ?4
     )sql":category==L"Paths"?R"sql(
-        SELECT 'File '||f.id||'   '||coalesce(datetime(h.observed,'unixepoch','localtime'),h.observed)||'   '||h.path
+        SELECT h.observed,h.path,f.id
         FROM path_history h JOIN files f ON f.id=h.file JOIN roots r ON r.id=f.root
-        WHERE r.role=?1 AND r.path=?2 AND instr(lower(h.path),lower(?5))>0
+        WHERE r.role=?1 AND r.path=?2 AND path_contains(h.path,?5)
         ORDER BY h.observed DESC,h.rowid DESC LIMIT ?3 OFFSET ?4
     )sql":R"sql(
         SELECT 'Scan '||d.pass||'   '||d.category||'   '||d.path||'   '||d.detail
@@ -545,7 +562,12 @@ std::vector<Text> Storage::scanReview(const ScanRoot& root,const Text& category,
     q.bind(1,root.role()); q.bind(2,root.path); q.bind(3,limit); q.bind(4,offset);
     if (category!=L"History") q.bind(5,category==L"Paths"?search:category);
     std::vector<Text> result;
-    while (q.row()) result.push_back(q.text());
+    while (q.row()) {
+        if (category==L"History") result.push_back(displayTime(q.number())+q.text(1));
+        else if (category==L"Paths")
+            result.push_back(L"File "+q.text(2)+L"   "+displayTime(q.number())+L"   "+q.text(1));
+        else result.push_back(q.text());
+    }
     return result;
 }
 
@@ -644,9 +666,9 @@ void track(const Db& db,Id id,const Observation& file) {
 
 // The original uniqueness constraint reserves (root,path). Move a retired
 // entry into a namespace Windows filenames cannot occupy. Keep its evidence.
-void retire(const Db& db,Id id) {
-    Query detach(db,"UPDATE files SET path=':retired:'||id,available=0 WHERE id=?");
-    detach.bind(1,id); detach.row();
+void retire(const Db& db,Id id,bool displaced=false) {
+    Query detach(db,"UPDATE files SET path=?||id,available=0 WHERE id=?");
+    detach.bind(1,displaced?L":displaced:":L":retired:"); detach.bind(2,id); detach.row();
     Query forget(db,"DELETE FROM sightings WHERE file=?");
     forget.bind(1,id); forget.row();
 }
@@ -664,7 +686,9 @@ bool saveFile(const Db& db,const Job& job,const Observation& file,time_t now) {
                                previous.physical!=file.physical) ||
                                (!previous.digest.empty() && !file.digest.empty() && previous.digest!=file.digest));
     if (replacement) {
-        retire(db,id);
+        // A different physical file now occupies the name. The original
+        // may still be discovered elsewhere, including in a later pass.
+        retire(db,id,!previous.physical.empty() && !file.physical.empty() && previous.physical!=file.physical);
         detail(db,job,L"Review",name,L"Replacement recorded with a new inventory ID");
         known=false;
     }
@@ -696,36 +720,48 @@ bool saveFile(const Db& db,const Job& job,const Observation& file,time_t now) {
     return !counted;
 }
 
-// Reconcile only rows newly observed in this pass. Require positive evidence
-// that the old entry is absent. A checksum alone cannot distinguish copies.
-void reconcile(const Db& db,const Job& job,Id now,Id interval,CpuPacer& cpu) {
-    if (!Query(db,"SELECT 1 FROM files f JOIN sightings s ON s.file=f.id WHERE f.available=0 LIMIT 1").row())
-        return;
+// Revisit a destination seen before its source was scanned. Only consider
+// the latest completed sighting of a newer ID with the same physical key.
+void reconcile(const Db& db,const Job& job,Id now,Id interval,CpuPacer& cpu,
+               std::map<Id,Id>& refresh,bool previousPass=false) {
+    if (!Query(db,"SELECT 1 FROM files WHERE available=0 LIMIT 1").row()) return;
     Query fresh(db,R"sql(
         SELECT f.id,f.path,p.physical,p.single_link,v.size,v.modified,coalesce(v.digest,''),s.old_enough
         FROM files f JOIN file_state p ON p.file=f.id JOIN sightings s ON s.file=f.id
         JOIN revisions v ON v.id=(SELECT max(id) FROM revisions WHERE file=f.id)
-        WHERE f.root=? AND s.pass=? AND s.kind='New' AND f.available=1
+        WHERE f.root=?1 AND s.pass=?2 AND f.available=1 AND (
+            (?3=0 AND s.kind='New') OR
+            (s.kind IN ('New','Unchanged') AND p.physical<>'' AND EXISTS (
+                SELECT 1 FROM file_state old JOIN files prior ON prior.id=old.file
+                WHERE old.physical=p.physical AND prior.id<f.id AND prior.available=0)))
     )sql");
-    fresh.bind(1,job.id); fresh.bind(2,job.pass);
+    fresh.bind(1,job.id); fresh.bind(2,job.pass); fresh.bind(3,previousPass);
     struct Match { Id oldId,newId,oldRoot; Text name,oldName; };
     std::vector<Match> matches;
     while (fresh.row()) {
         cpu.pace({});
         Query candidates(db,R"sql(
-            SELECT f.id,f.root,f.path,p.physical,p.single_link,v.size,v.modified,coalesce(v.digest,'')
-            FROM files f JOIN file_state p ON p.file=f.id JOIN sightings s ON s.file=f.id
+            SELECT f.id,f.root,CASE WHEN s.file IS NULL THEN
+                (SELECT path FROM path_history WHERE file=f.id ORDER BY rowid DESC LIMIT 1)
+                ELSE f.path END,p.physical,p.single_link,v.size,v.modified,coalesce(v.digest,''),s.file IS NULL
+            FROM files f JOIN file_state p ON p.file=f.id LEFT JOIN sightings s ON s.file=f.id
             JOIN revisions v ON v.id=(SELECT max(id) FROM revisions WHERE file=f.id)
             WHERE f.available=0 AND f.id IN (
                 SELECT file FROM file_state WHERE ?1<>'' AND physical=?2
                 UNION SELECT file FROM revisions WHERE ?3<>'' AND digest<>'' AND digest=?4
             ) AND (p.physical=?2 OR (?4<>'' AND v.digest=?4))
+            AND (s.file IS NOT NULL OR (f.path=':displaced:'||f.id AND p.physical=?2 AND ?2<>''))
         )sql");
         candidates.bind(1,fresh.text(2)); candidates.bind(2,fresh.text(2));
         candidates.bind(3,fresh.text(6)); candidates.bind(4,fresh.text(6));
         if (!candidates.row()) continue;
         Match m{candidates.number(),fresh.number(),candidates.number(1),fresh.text(1),candidates.text(2)};
-        bool exact=!fresh.text(2).empty() && fresh.text(2)==candidates.text(3) &&
+        if (candidates.number(8)) {
+            Query source(db,"SELECT path FROM roots WHERE id=?");
+            source.bind(1,m.oldRoot); ensure(source.row());
+            m.oldName=fs::path(m.oldName).lexically_relative(source.text()).wstring();
+        }
+        bool exact=m.oldId<m.newId && !fresh.text(2).empty() && fresh.text(2)==candidates.text(3) &&
             fresh.number(3) && candidates.number(4) && fresh.number(4)==candidates.number(5) &&
             fresh.number(5)==candidates.number(6) &&
             (fresh.text(6).empty() || candidates.text(7).empty() || fresh.text(6)==candidates.text(7));
@@ -734,7 +770,14 @@ void reconcile(const Db& db,const Job& job,Id now,Id interval,CpuPacer& cpu) {
         Query active(db,"SELECT count(*) FROM file_state p JOIN files f ON p.file=f.id "
                         "WHERE p.physical=? AND f.available=1");
         active.bind(1,fresh.text(2));
-        if (exact && !candidates.row() && active.row() && active.number()==1) matches.push_back(m);
+        // Never discard an independently reviewed destination or collapse
+        // a record that has accumulated its own revision or move history.
+        Query independent(db,"SELECT EXISTS(SELECT 1 FROM decisions WHERE identity=?1) OR "
+                             "EXISTS(SELECT 1 FROM revisions WHERE file=?2 LIMIT 1 OFFSET 1) OR "
+                             "EXISTS(SELECT 1 FROM path_history WHERE file=?2 LIMIT 1 OFFSET 1)");
+        independent.bind(1,std::to_wstring(m.newId)); independent.bind(2,m.newId);
+        if (exact && !candidates.row() && active.row() && active.number()==1 &&
+            independent.row() && !independent.number()) matches.push_back(m);
         else detail(db,job,L"Review",m.name,L"Possible move from "+m.oldName+L" — identification held");
     }
     for (auto& m:matches) {
@@ -756,10 +799,9 @@ void reconcile(const Db& db,const Job& job,Id now,Id interval,CpuPacer& cpu) {
         Query carry(db,"UPDATE revisions SET digest=(SELECT digest FROM revisions WHERE file=? ORDER BY id DESC LIMIT 1) "
                        "WHERE id=(SELECT max(id) FROM revisions WHERE file=?) AND coalesce(digest,'')=''");
         carry.bind(1,m.newId); carry.bind(2,m.oldId); carry.row();
-        Query sight(db,"UPDATE sightings SET pass=?,kind='Moved',old_enough=? WHERE file=?");
+        Query sight(db,"INSERT OR REPLACE INTO sightings(pass,kind,old_enough,file) VALUES(?,'Moved',?,?)");
         sight.bind(1,job.pass); sight.bind(2,stable); sight.bind(3,m.oldId); sight.row();
-        // The short-lived row was created by this pass. Only the original
-        // inventory ID and its prior decisions survive a confirmed move.
+        // Only the original inventory ID survives a confirmed move.
         for (auto sql:{"DELETE FROM file_state WHERE file=?","DELETE FROM revisions WHERE file=?",
                        "DELETE FROM files WHERE id=?"}) {
             Query drop(db,sql); drop.bind(1,m.newId); drop.row();
@@ -771,6 +813,12 @@ void reconcile(const Db& db,const Job& job,Id now,Id interval,CpuPacer& cpu) {
         Query clear(db,"DELETE FROM scan_details WHERE root=? AND pass=(SELECT pass FROM scans WHERE root=?) "
                        "AND category='Missing' AND path=?");
         clear.bind(1,m.oldRoot); clear.bind(2,m.oldRoot); clear.bind(3,m.oldName); clear.row();
+        refresh[job.id]=job.pass;
+        if (sqlite3_changes(db.db)) {
+            Query source(db,"SELECT pass FROM scans WHERE root=?");
+            source.bind(1,m.oldRoot);
+            if (source.row()) refresh[m.oldRoot]=source.number();
+        }
     }
 }
 } // namespace
@@ -1048,11 +1096,33 @@ void Storage::scan(const Settings& settings,ScanMode mode,int selected,ScanContr
     if (plan.empty()) return;
     CpuPacer finalizeCpu(std::stoi(settings.values.at(L"cpu")));
     Transaction tx(db);
+    std::map<Id,Id> refresh;
+    auto interval=std::stoll(settings.values.at(L"stable"))*60;
+    // A source-only scan can confirm absence after an earlier destination
+    // scan. Reconcile only configured, completed roots with a matching key.
+    for (const auto& root:roots) {
+        Query pending(db,R"sql(
+            SELECT r.id,s.pass FROM roots r JOIN scans s ON s.root=r.id
+            WHERE r.role=? AND r.path=? AND s.status='Complete' AND EXISTS (
+                SELECT 1 FROM files f JOIN file_state p ON p.file=f.id
+                JOIN file_state old ON old.physical=p.physical JOIN files prior ON prior.id=old.file
+                JOIN scans origin ON origin.root=prior.root
+                WHERE f.root=r.id AND f.available=1 AND p.physical<>'' AND prior.id<f.id
+                AND prior.available=0 AND origin.status='Finalizing')
+        )sql");
+        pending.bind(1,root.role()); pending.bind(2,root.path);
+        if (pending.row()) {
+            Job other;
+            other.root=root; other.id=pending.number(); other.pass=pending.number(1);
+            reconcile(db,other,now+seconds(),interval,finalizeCpu,refresh,true);
+        }
+    }
     for (auto& job:plan) {
+        refresh[job.id]=job.pass;
         Query completed(db,"SELECT status FROM scans WHERE root=?");
         completed.bind(1,job.id);
         if (completed.row() && completed.text()==L"Finalizing") {
-            reconcile(db,job,now+seconds(),std::stoll(settings.values.at(L"stable"))*60,finalizeCpu);
+            reconcile(db,job,now+seconds(),interval,finalizeCpu,refresh);
             Query finish(db,"UPDATE scans SET status='Complete' WHERE root=?");
             finish.bind(1,job.id); finish.row();
             Query report(db,"SELECT examined,(SELECT count(*) FROM scan_details WHERE root=?1 AND pass=?2 AND category='Skipped') "
@@ -1064,14 +1134,14 @@ void Storage::scan(const Settings& settings,ScanMode mode,int selected,ScanContr
             ++control.completed;
         }
     }
-    for (auto& job:plan) {
+    for (auto [rootId,pass]:refresh) {
         Query update(db,"UPDATE scans SET missing=(SELECT count(*) FROM scan_details WHERE root=? AND pass=? AND category='Missing'),"
                         "added=(SELECT count(*) FROM sightings s JOIN files f ON f.id=s.file WHERE f.root=? AND s.pass=? AND s.kind='New'),"
                         "waiting=(SELECT count(*) FROM sightings s JOIN files f ON f.id=s.file WHERE f.root=?1 AND s.pass=?2 AND s.old_enough=0) WHERE root=?5");
-        update.bind(1,job.id); update.bind(2,job.pass); update.bind(3,job.id); update.bind(4,job.pass); update.bind(5,job.id); update.row();
+        update.bind(1,rootId); update.bind(2,pass); update.bind(3,rootId); update.bind(4,pass); update.bind(5,rootId); update.row();
         Query history(db,"INSERT OR REPLACE INTO scan_history SELECT root,pass,finished,status,examined,added,modified,missing,"
                          "errors,elapsed FROM scans WHERE root=? AND status NOT IN ('Running','Paused')");
-        history.bind(1,job.id); history.row();
+        history.bind(1,rootId); history.row();
     }
     tx.commit();
 }

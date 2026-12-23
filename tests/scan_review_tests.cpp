@@ -152,6 +152,80 @@ void acrossRoots(const fs::path& dir) {
     for (auto& summary:db.summaries()) CHECK(!summary.missing && !summary.added);
 }
 
+void separatePasses(const fs::path& dir) {
+    // Destination first, destination first with replacement, combined with
+    // replacement, source first, reviewed destination, repeat, scheduled.
+    for (int scenario=0;scenario<7;++scenario) {
+        auto base=dir/std::to_wstring(scenario),a=base/L"source",b=base/L"target";
+        CHECK(fs::create_directories(a) && fs::create_directory(b));
+        auto s=fixture(base/L"db",a);
+        s.sources.push_back(rootDefaults(true));
+        s.sources.back()[L"path"]=b.wstring();
+        auto roots=scanRoots(s);
+        auto original=a/L"Été.mkv",dest=b/L"New.mkv";
+        std::ofstream(original)<<"original";
+        auto scan=[&](int index) {
+            Storage db(s); db.open();
+            ScanControl c;
+            db.scan(s,ScanMode::Full,index,c);
+        };
+        scan(-1);
+        fs::rename(original,dest);
+        if (scenario==1 || scenario==2) std::ofstream(original)<<"replacement";
+        if (scenario==6) {
+            s.sources[0][L"minutes"]=L"3";
+            s.sources[1][L"minutes"]=L"2";
+            auto now=time(nullptr);
+            for (int offset:{130,190}) {
+                Storage scheduled(s); scheduled.open();
+                ScanControl due;
+                scheduled.scan(s,ScanMode::Due,-1,due,now+offset);
+                CHECK(due.total==1);
+            }
+        } else if (scenario==3) scan(0);
+        else if (scenario!=2) {
+            scan(1);
+            if (scenario==4) {
+                Storage db(s); db.open();
+                db.remember({L"2",L"Independent",L"TMDB",L"2",L"Confirmed"});
+            }
+            if (scenario==5) scan(1);
+        }
+        if (scenario!=6) scan(scenario==3?1:scenario==2?-1:0);
+        Storage db(s); db.open();
+        if (scenario==4) {
+            CHECK(db.decisions().size()==1 && db.decisions().front().key==L"2");
+            CHECK(number(db.database(),"SELECT id FROM files WHERE path='New.mkv'")==2);
+            CHECK(!db.scanReview(roots.back(),L"Review",0,10).empty());
+            continue;
+        }
+        auto verify=[&] {
+            CHECK(number(db.database(),"SELECT id FROM files WHERE path='New.mkv'")==1);
+            CHECK(number(db.database(),"SELECT count(*) FROM path_history WHERE file=1")==2);
+            auto paths=db.scanReview(roots.back(),L"Paths",0,10,L"été");
+            CHECK(paths.size()==1 && paths.front().find(L"Été.mkv")!=Text::npos);
+            CHECK(db.scanReview(roots.back(),L"Paths",0,10,L"ÉTÉ").size()==1);
+            CHECK(db.scanReview(roots.back(),L"Paths",0,10,L"ete.mkv").empty());
+            CHECK(paths.front().find(L"   20")!=Text::npos && paths.front().find(L":",12)!=Text::npos);
+            auto history=db.scanReview(roots.back(),L"History",0,1).at(0);
+            CHECK(history.at(4)==L'-' && history.at(7)==L'-' && history.at(13)==L':');
+            for (auto& sum:db.summaries()) {
+                CHECK(sum.missing==0);
+                if (sum.path==b.wstring()) CHECK(sum.added==0);
+            }
+            auto files=db.inventory(roots.front(),0,10);
+            if (scenario==1 || scenario==2) {
+                CHECK(files.size()==1 && files.front().available);
+                CHECK(number(db.database(),"SELECT count(*) FROM files WHERE available=1 AND id<>1")==1);
+            } else CHECK(files.empty());
+        };
+        verify();
+        ScanControl c;
+        db.scan(s,ScanMode::Full,-1,c);
+        verify();
+    }
+}
+
 void ambiguousDestinations(const fs::path& dir) {
     auto folder=dir/L"Ambiguous";
     CHECK(fs::create_directory(folder));
@@ -231,6 +305,7 @@ int wmain(int argc,wchar_t** argv) try {
     skippedLinks(dir,alias);
     tracking(dir);
     acrossRoots(dir);
+    separatePasses(dir);
     ambiguousDestinations(dir);
     CHECK(dir.parent_path()==target.parent_path() && dir.filename()==L"tracking");
     fs::remove_all(dir);

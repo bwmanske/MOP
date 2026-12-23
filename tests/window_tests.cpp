@@ -334,6 +334,10 @@ void testScanUi(const fs::path& exe) {
     s.sources.front()[L"path"]=source.wstring();
     s.values[L"temporary"]=L"";
     s.sources.front()[L"minutes"]=L"60";
+    for (int i=1;i<5;++i) {
+        s.sources.push_back(rootDefaults(true));
+        s.sources.back()[L"path"]=(dir/(L"Extra"+std::to_wstring(i))).wstring();
+    }
     auto film=source/L"Épisode.mkv";
     std::ofstream(film)<<"unchanged";
     auto stamp=fs::last_write_time(film);
@@ -372,6 +376,9 @@ void testScanUi(const fs::path& exe) {
         CHECK(SendDlgItemMessageW(h,407,WM_SETTEXT,0,LPARAM(L"Another")));
         click(h,406);
         CHECK(controlText(h,472).find(L"Another.mp4")!=Text::npos && !GetDlgItem(h,473));
+        CHECK(SendDlgItemMessageW(h,407,WM_SETTEXT,0,LPARAM(L"éPISODE")));
+        click(h,406);
+        CHECK(controlText(h,472).find(L"Épisode.mkv")!=Text::npos && !GetDlgItem(h,473));
         click(h,400);
         CHECK(fs::remove(another));
         click(h,381);
@@ -382,6 +389,15 @@ void testScanUi(const fs::path& exe) {
         CHECK(!GetDlgItem(h,472));
         click(h,404);
         CHECK(controlText(h,472).find(L"Missing")!=Text::npos);
+        click(h,384);
+        auto counts=controlText(h,472);
+        CHECK(counts.find(L"0 new")!=Text::npos && counts.find(L"0 modified")!=Text::npos);
+        CHECK(counts.find(L"1 missing candidate ")!=Text::npos);
+        CHECK(GetDlgItem(h,475) && GetDlgItem(h,387));
+        click(h,387);
+        CHECK(controlText(h,472)==L"Not scanned" && !GetDlgItem(h,473));
+        click(h,386);
+        CHECK(controlText(h,472)==counts);
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }

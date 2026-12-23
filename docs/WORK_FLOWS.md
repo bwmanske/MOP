@@ -43,6 +43,8 @@ Open **Activity** to view actual operations or simulated media actions separatel
 
 In Phase 2 open **Library**. Leave **All configured folders** selected or use **Next** and **Previous** to select a configured directory or drive. Choose **Start scan** or **Full rescan**. **Pause scan** preserves progress until **Resume paused**. Reopen MOP after an interruption to continue automatically. Select a folder to page through saved files and inspect its summary. **Export summary** saves a CSV with the latest results for each root.
 
+**All configured folders** shows the latest status and counts for examined, new and modified files, missing candidates and errors. Use **More folders** and **Previous folders** to page through four folders at a time. A missing candidate remains in the inventory. A confirmed move retains its original inventory ID even when the destination was scanned first. **History** and **Paths** show local dates and times. Searching for `été` in **Paths** also finds `Été` and preserves the recorded spelling.
+
 Within the selected folder, open **Missing** or **Errors** for the latest scan. The rows are selectable so you can inspect long names. Use **History** to find a previous scan number, then **Details** to inspect its findings. **Paths** lets you search previous filenames and locations. Confirmed moves retain the same inventory ID. Uncertain matches remain separate for review. These views do not change media.
 
 The following mockup illustrates the later analysis workflow. Basic inventory results appear before background visual analysis finishes. In this example the inventory is complete and comparison is 62% complete. The duplicate count and potential savings may still change.
