@@ -131,6 +131,26 @@ Text toolStatus(const Text& value, const Text& expected) {
             ? L"Check filename" : L"Available";
     return L"Missing or invalid";
 }
+bool isLocalDataFolder(const fs::path& folder) {
+    if (!isPath(folder.wstring()) || logical(folder.wstring()).front()==L'\\' ||
+        GetDriveTypeW(folder.root_path().c_str())!=DRIVE_FIXED) return false;
+    return identity(folder.wstring()).find(L"\\\\?\\VOLUME{")==0;
+}
+
+bool outsideMedia(const Settings& s,const fs::path& path) {
+    if (!isPath(path.wstring())) return false;
+    std::vector<Text> roots;
+    for (auto list:{&s.sources,&s.plex})
+        for (const auto& item:*list) roots.push_back(item.at(L"path"));
+    for (auto key:{L"TV",L"Movie",L"Encode",L"Quarantine",L"temporary"})
+        if (!s.values.at(key).empty()) roots.push_back(s.values.at(key));
+    auto typed=logical(path.wstring());
+    for (const auto& root:roots) if (typed.find(logical(root))==0) return false;
+    auto target=identity(path.wstring());
+    for (const auto& root:roots) if (target.find(identity(root))==0) return false;
+    return true;
+}
+
 fs::path appData() { return fs::path(folder(FOLDERID_RoamingAppData)) / L"MediaOrganizer"; }
 fs::path executable() {
     Text name(32768,0);

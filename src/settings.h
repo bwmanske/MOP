@@ -26,6 +26,8 @@ Settings defaults(bool detectTools = false);
 Fields hostDefaults();
 Fields rootDefaults(bool source);
 Text toolStatus(const Text& path, const Text& expected = {});
+bool isLocalDataFolder(const fs::path&);
+bool outsideMedia(const Settings&,const fs::path&);
 Text locationIssue(const Settings&);
 void recover(const fs::path& config, Settings settings);
 Text validate(const Settings&);

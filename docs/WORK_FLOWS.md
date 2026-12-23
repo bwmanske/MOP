@@ -1,10 +1,10 @@
 # MOP — Workflows and screen mockups
 
-**Approved workflows and mockups • Phase 1 in development**
+**Approved workflows and mockups • Phase 2 storage review**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
-Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. Later workflows remain outside Phase 1. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage and activity. Scanning and media workflows are deferred. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
 
 | If you want to… | Start here |
 |---|---|
@@ -32,6 +32,12 @@ On first launch, MOP opens in **Light** with **Dry Run** enabled. In **Settings 
 4. Test the service connections. A present credential and a successful connection are separate results. Only status and last successful connection time should be visible.
 
 The picture uses short labels for readability. In the application you should be able to inspect the complete path before accepting it. Continuous monitoring and hardware acceleration start off. On later launches, check the mode banner because MOP remembers the last setting.
+
+### Phase 2 recovery and activity
+
+In **Settings → Recovery**, review the active database status, set the local data and backup folders, create a manual backup or restore a verified copy. Location changes take effect after restarting MOP. Confirm a rebuild only if you want an empty database. You can then import saved identification decisions. Scanning stays inactive.
+
+Open **Activity** to view actual operations or simulated media actions separately. A verified database backup made with Dry Run enabled is a real storage event. Export the selected view to CSV. Cleanup only affects log entries older than 30 days.
 
 ## Screen 2. Scan summary
 
@@ -157,4 +163,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 is authorized. Phase 2 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phase 1 is approved and Phase 2 is authorized. Phase 3 requires separate approval.

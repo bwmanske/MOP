@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phase 1 implements the native Windows shell and settings. The [approved workflows](docs/WORK_FLOWS.md) show the longer-term product. Phase 2 is on hold. No production release is available.
+Phase 1 implements the native Windows shell and settings. The [approved workflows](docs/WORK_FLOWS.md) show the longer-term product. Phase 2 adds SQLite storage, recovery and activity logging. Phase 3 is on hold. No production release is available.
 
 ## Build and test
 
@@ -34,7 +34,19 @@ The tests use synthetic data. The junction test requires a local NTFS build fold
 - Settings use a versioned UTF-16 file named `MOP.settings` beside the executable, with a per-user fallback in `%APPDATA%\MediaOrganizer` for read-only installations. **Recovery** shows its location. Keep exports private because they include folder and tool paths. Export to a new filename.
 - **Encoding** checks local Windows executable format and expected filenames without running utilities. Non-local tools remain unchecked. Availability does not establish version or preset compatibility.
 - Version 1 settings load with the temporary path blank. Saving uses version 2. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
-- Services display environment variable presence only. No service requests, scans, monitoring, database operations, media transfers, encoding or shutdown are active. Use synthetic paths for review. Other workspaces are placeholders.
+- Services display environment variable presence only. No service requests, scans, monitoring, media transfers, encoding or shutdown are active. Use synthetic paths for review. Media workspaces are placeholders.
+
+## Review Phase 2
+
+MOP uses the Windows SQLite library. The local Data Folder defaults to `%APPDATA%\MediaOrganizer`. On startup MOP creates a new `MOP.sqlite` only when none exists. A failed integrity check opens Recovery and blocks normal database writes. Settings remain editable.
+
+- Under **Settings → Recovery**, change storage locations and restart to apply them. Existing data is not moved automatically. Use an isolated local test directory.
+- Automatic maintenance checks shortly after launch and every 15 minutes while running. It backs up changed data once per local calendar day and keeps seven verified automatic snapshots per inventory in the configured folder. Manual backups have no age limit. Choose a new filename for each manual backup.
+- Restore requires approval and a verified MOP backup. Rebuild starts an empty database after confirmation. Both preserve a separate `.previous.sqlite` copy in the Data Folder. If SQLite companion files prevent replacement, preserve the complete set for review.
+- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation and retains existing decisions unless you approve a conflict. A rebuild offers import. No scans run in this phase.
+- **Activity** separates actual operations from simulations. Export the selected view to a new CSV. Both manual and automatic cleanup remove only activity older than 30 days. Protect all database files and exports as private data.
+
+The storage test exercises isolated fixtures, backup rotation, corruption, restore, decision conflicts, CSV export and retention. The window suite covers recovery cancellation and the post-rebuild import offer.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

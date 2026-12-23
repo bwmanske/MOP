@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 1 implementation
+## Current phase: Phase 2 implementation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,7 +9,7 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-The user approved the workflows and mockups and authorized Phase 1 only. Work on the native application foundation, main window, themes, settings and their isolated tests. Do not start Phase 2 without explicit authorization. Production access remains prohibited.
+Phase 1 is approved and merged. The user authorized Phase 2 for SQLite storage, integrity checks, backups, recovery and activity logging. Scanning is deferred. Do not start Phase 3 without explicit authorization. Production access remains prohibited.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

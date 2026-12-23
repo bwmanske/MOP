@@ -34,3 +34,6 @@
 !/src/mop.rc
 !/src/mop.ico
 !/tests/junction.ps1
+!/src/storage.cpp
+!/src/storage.h
+!/tests/storage_tests.cpp

@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phase 1 implementation authorized. Phase 2 and production access remain unauthorized.
+Status: Phase 2 storage and recovery authorized. Phase 3 and production access remain unauthorized.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
 
 ## 1. Purpose and scope
@@ -560,4 +560,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The comprehensive requirements review is complete. The user approved the workflows and screen mockups. Phase 1 covers the application foundation, main window, themes and settings. Phase 2 requires separate explicit authorization.
+The comprehensive requirements review is complete. The user approved the workflows and screen mockups. Phase 1 covers the application foundation, main window, themes and settings. Phase 1 was approved and merged. Phase 2 covers SQLite storage, integrity checks, backups, recovery and activity logging. Defer scanning and wait for explicit authorization before Phase 3.

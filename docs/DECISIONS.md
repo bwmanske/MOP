@@ -267,3 +267,9 @@ The user approved correcting the three pre-merge findings and six interface and 
 ### Final Phase 1 mode review
 
 The user approved keeping the mode indicator and switch visible while the workspace scrolls. Entering Dry Run must remain possible during a location conflict. Allow editing the conflicting paths directly. Continue to block Live mode and ordinary saves of conflicting paths. The implementation also starts in Dry Run on a newly detected startup conflict and warns if protection cannot be persisted.
+
+## Phase 2 authorization
+
+The user approved Phase 1 and its merge into main. Phase 2 is limited to SQLite storage, integrity checks, backups, recovery and activity logging. Scanning remains deferred. Phase 3 requires explicit user approval. No production access is authorized.
+
+During Phase 2 a confirmed rebuild starts an empty database, preserves the old file and offers to import saved decisions. Repopulating the inventory by scanning remains deferred.

@@ -94,6 +94,10 @@ void scrollBothWays(HWND h,bool dry) {
     checkBanner(h,dry);
 }
 
+void removeFixtureStorage(const fs::path& dir) {
+    CHECK(dir.parent_path()==fs::current_path() && dir.filename().wstring().find(L"ui-")==0);
+    fs::remove_all(dir/L"Data");
+}
 void testConflict(const fs::path& exe,const fs::path& target,const fs::path& alias) {
     auto dir=exe.parent_path(), config=dir/L"MOP.settings";
     auto output=target.parent_path()/L"Ready";
@@ -204,6 +208,7 @@ int wmain(int argc,wchar_t** argv) try {
     if (argc==4) {
         testConflict(exe,argv[2],argv[3]);
         fs::remove(exe);
+        removeFixtureStorage(dir);
         CHECK(fs::remove(dir));
         return 0;
     }
@@ -213,11 +218,10 @@ int wmain(int argc,wchar_t** argv) try {
     {
         Child first(exe);
         HWND h=first.find(L"MOP.Main");
-        CHECK(!fs::exists(dir/L"Data"));
-        CHECK(fs::create_directory(dir/L"Data"));
+        CHECK(fs::is_regular_file(dir/L"Data/MOP.sqlite"));
         Child second(exe);
         second.wait();
-        CHECK(fs::remove(dir/L"Data"));
+        CHECK(fs::is_regular_file(dir/L"Data/MOP.sqlite"));
         CHECK(GetClassLongPtrW(h,GCLP_HICON)!=0);
         click(h,107);
         CHECK(SendDlgItemMessageW(h,319,LB_GETCOUNT,0,0)==1);
@@ -276,12 +280,45 @@ int wmain(int argc,wchar_t** argv) try {
         SendMessageW(h,WM_NULL,0,0);
         SendDlgItemMessageW(h,304,WM_GETTEXT,100,LPARAM(label));
         CHECK(Text(label)==L"Switch to Dry Run");
+        click(h,106);
+        CHECK(GetDlgItem(h,357));
+        click(h,356);
+        click(h,355);
+        click(h,107);
+        click(h,207);
+        CHECK(GetDlgItem(h,350) && GetDlgItem(h,351) && GetDlgItem(h,352));
         click(h,304);
         CHECK(load(config).on(L"dry") && load(config).on(L"dark"));
         PostMessageW(h,WM_CLOSE,0,0);
         again.wait();
     }
-    CHECK(!fs::exists(dir/L"Synthetic") && !fs::exists(dir/L"Data"));
+    CHECK(!fs::exists(dir/L"Synthetic") && fs::exists(dir/L"Data/MOP.sqlite"));
+    // A failed integrity check offers recovery without writing the database.
+    auto db=dir/L"Data/MOP.sqlite";
+    std::ofstream(db,std::ios::binary)<<"corrupt";
+    {
+        Child broken(exe);
+        auto h=broken.find(L"MOP.Main");
+        CHECK(GetDlgItem(h,351) && GetDlgItem(h,352));
+        PostMessageW(h,WM_COMMAND,352,0);
+        auto question=broken.find(L"#32770");
+        CHECK(controlText(question,1001).find(L"empty")!=Text::npos);
+        PostMessageW(question,WM_COMMAND,IDNO,0);
+        for (int i=0;i<100 && IsWindow(question);++i) Sleep(20);
+        CHECK(!IsWindow(question) && fs::file_size(db)==7);
+        PostMessageW(h,WM_COMMAND,352,0);
+        question=broken.find(L"#32770");
+        PostMessageW(question,WM_COMMAND,IDYES,0);
+        for (int i=0;i<100 && IsWindow(question);++i) Sleep(20);
+        auto offer=broken.find(L"#32770");
+        CHECK(controlText(offer,1001).find(L"Import saved")!=Text::npos);
+        PostMessageW(offer,WM_COMMAND,IDNO,0);
+        for (int i=0;i<100 && IsWindow(offer);++i) Sleep(20);
+        CHECK(fs::file_size(db)>7);
+        PostMessageW(h,WM_CLOSE,0,0);
+        broken.wait();
+        CHECK(load(config).on(L"dry"));
+    }
     std::ofstream(config,std::ios::binary)<<"invalid";
     {
         Child cancel(exe);
@@ -307,6 +344,7 @@ int wmain(int argc,wchar_t** argv) try {
         fs::remove(dir/L"MOP.settings.bak");
     }
     fs::remove(exe);
+    removeFixtureStorage(dir);
     fs::remove(config);
     CHECK(fs::remove(dir));
     std::cout<<"Window checks passed\n";

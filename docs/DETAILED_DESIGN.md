@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phase 1 is authorized for the foundation, main window, themes, settings and isolated tests. Phase 2 and production access remain on hold.
+**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Scanning, Phase 3 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -80,6 +80,12 @@ A persistent header shows mode, current scope, offline locations and active work
 ## 4. Inventory and persistence
 
 Use a serialized writer and short read transactions on a local database. Keep long-running network and decoding work outside transactions. Use a local write-ahead log only where supported. If a selected data path cannot safely host the live database, explain the problem and let the user choose a suitable local path. Backup destinations are separate from the live database.
+
+### Phase 2 implementation
+
+The Windows SQLite library supports a single writer using the rollback journal. Settings stay separate. Startup verifies integrity, foreign keys and database identity before accepting writes. Each backup is staged and verified before publication. The application tracks revisions and the last successful automatic backup day per inventory. Only verified, matching automatic snapshots count toward rotation. Manual copies and preserved originals stay outside this rotation.
+
+Recovery verifies the candidate before replacing the database and retains the previous file. Unresolved SQLite companion files stop replacement. A separate decisions file carries title corrections and identification choices. Conflicts retain the saved choice unless explicitly accepted. Activity is stored separately from review decisions. The cleanup cutoff is strictly older than 30 days.
 
 ### Logical records
 
@@ -199,7 +205,7 @@ Source cleanup follows §13 of the requirements. Protect excluded subtrees and c
 
 ## 9. Validation plan
 
-See the README for Phase 1 checks. Full media acceptance testing remains pending. Use isolated synthetic media, known expected outcomes and simulated services. Keep calibration examples separate from the representative acceptance set. Include a mix of repetitive intros, short cartoons, edits, altered titles, legitimate duplicate encodes, language exceptions and episode numbering conflicts.
+See the README for Phase 1 and Phase 2 checks. Full media acceptance testing remains pending. Use isolated synthetic media, known expected outcomes and simulated services. Keep calibration examples separate from the representative acceptance set. Include a mix of repetitive intros, short cartoons, edits, altered titles, legitimate duplicate encodes, language exceptions and episode numbering conflicts.
 
 | Case | Evidence required for acceptance |
 |---|---|

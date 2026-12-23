@@ -1,4 +1,5 @@
-#include "settings.h"
+#include "storage.h"
+#include <future>
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -17,7 +18,9 @@ enum Command {
     Overview=100, Library, Review, Compare, Encoding, Quarantine, Activity, Preferences,
     Locations=200, Appearance, Scanning, Limits, Playback, Encoder, Services, Recovery, Startup,
     Apply=300, Revert, Import, Export, Dry, Light, Dark, Sources, Plex, Add, Remove,
-    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, ModeBanner, FirstField=500
+    Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, ModeBanner,
+    BackupDb=350, RestoreDb, RebuildDb, WriteDecisions, ReadDecisions,
+    Actual, Simulated, Csv, Clean, Older, Newer, Maintenance, FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
 const wchar_t* icons[]={L"\uE80F",L"\uE8F1",L"\uE9D5",L"\uE7C4",L"\uE714",L"\uE72E",L"\uE81C",L"\uE713"};
@@ -210,13 +213,13 @@ struct Window {
         RECT detail{px(x+144),px(10),width-px(212),px(38)};
         if (detail.right-detail.left>px(110))
             draw(d.hDC,detail,dry?L"Media stays unchanged. Settings can be saved.":
-                 L"Live mode permits changes. Processing is inactive in Phase 1.",Body,fg);
+                 L"Live mode permits changes. Processing is inactive in Phase 2.",Body,fg);
     }
     void buttonPaint(DRAWITEMSTRUCT& d) {
         if (d.CtlID==ModeBanner) { paintHeader(d); return; }
         int id=int(d.CtlID);
         bool side=id>=Overview && id<=Preferences;
-        bool selected=id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
+        bool selected=(id==Actual && !simulations) || (id==Simulated && simulations) || id==tab || id==page || (id==Light && !draft.on(L"dark")) ||
             (id==Dark && draft.on(L"dark")) || (id==Global && !hostView) || (id==Hosts && hostView);
         bool primary=id==Apply || selected;
         Color back=side?(selected?Active:Rail):(primary?Accent:Surface);
@@ -272,6 +275,212 @@ struct Window {
         bindings[id]={&value,true,0,false};
         child(id,name,x,y,width,35);
     }
+    std::unique_ptr<Storage> storage;
+    std::future<Text> task;
+    bool simulations=false, deferred=false;
+    int eventOffset=0;
+    Text storageStatus;
+    bool busy() const { return task.valid(); }
+    bool available() const { return !busy() && storage && storage->ready(); }
+
+    void openStorage() {
+        if (deferred || !locationIssue(saved).empty()) {
+            storageStatus=L"Storage paused. Review locations and restart.";
+            return;
+        }
+        storage=std::make_unique<Storage>(saved);
+        try {
+            storage->open();
+            storageStatus=L"Database verified";
+        } catch (const StorageError& e) {
+            storageStatus=e.message;
+        } catch (...) {
+            storageStatus=L"Cannot access storage. Check the local Data Folder and permissions.";
+        }
+        if (!storage->ready()) {
+            page=Preferences;
+            tab=Recovery;
+            notice=L"Database offline. Check paths, restore or rebuild.";
+        }
+    }
+
+    fs::path storageFile(int id) {
+        bool reading=id==RestoreDb || id==ReadDecisions;
+        bool choices=id==ReadDecisions || id==WriteDecisions;
+        const wchar_t* filter=choices?L"MOP decisions\0*.mopdecisions\0":
+            id==Csv?L"Activity CSV\0*.csv\0":L"MOP database backup\0*.sqlite\0";
+        const wchar_t* ext=choices?L"mopdecisions":id==Csv?L"csv":L"sqlite";
+        wchar_t path[32768]{};
+        OPENFILENAMEW dlg{sizeof(dlg)};
+        dlg.hwndOwner=hwnd;
+        dlg.lpstrFilter=filter;
+        dlg.lpstrFile=path;
+        dlg.nMaxFile=32768;
+        dlg.lpstrDefExt=ext;
+        if (id==RestoreDb || id==BackupDb) dlg.lpstrInitialDir=storage->backupFolder().c_str();
+        dlg.Flags=OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_PATHMUSTEXIST|OFN_NOTESTFILECREATE|
+            (reading?OFN_FILEMUSTEXIST:0);
+        if (!(reading?GetOpenFileNameW(&dlg):GetSaveFileNameW(&dlg))) return {};
+        if (_wcsicmp(fs::path(path).extension().c_str(),(Text(L".")+ext).c_str())!=0)
+            throw StorageError{Text(L"Choose a file with extension .")+ext};
+        return path;
+    }
+
+    void activity() {
+        label(202,66,320,L"Activity",Heading,Ink,44);
+        child(Actual,L"Actual",202,129,108,36);
+        child(Simulated,L"Dry Run",318,129,110,36);
+        child(Csv,L"Export CSV",w-394,129,130,36);
+        child(Clean,L"Clean older than 30 days",w-254,129,226,36);
+        box(202,186,w-230,h-315);
+        label(218,200,172,L"Local time",Bold);
+        label(402,200,102,L"Result",Bold);
+        label(516,200,197,L"Action",Bold);
+        label(720,200,w-775,L"Details",Bold);
+        box(218,240,w-265,1,Edge);
+        int count=0;
+        if (available()) {
+            try {
+                auto events=storage->events(eventOffset,8,simulations);
+                for (auto& e:events) {
+                    if (count==7) break;
+                    int y=254+count++*42;
+                    label(218,y,180,e.time);
+                    label(402,y,110,e.result,Bold,e.result==L"Failed"?Warning:Accent);
+                    label(516,y,196,e.action);
+                    label(720,y,w-775,e.detail,Body,Muted);
+                }
+                if (events.size()>7) child(Older,L"Older",w-128,h-109,100,34);
+                if (eventOffset) child(Newer,L"Newer",w-238,h-109,100,34);
+            } catch (...) { label(218,302,w-280,L"Activity unavailable. Check database integrity.",Bold,Warning); }
+        }
+        if (!count) label(218,260,w-270,available()?
+            (simulations?L"No simulated operations.":L"No recorded operations."):storageStatus,Body,Muted);
+        label(202,h-109,w-470,notice.empty()?L"Only activity older than 30 days is eligible for cleanup.":notice,Body,Muted);
+    }
+
+    struct PendingEvent { Outcome result; Text action,detail; time_t when; };
+    std::vector<PendingEvent> pending;
+    bool closeAfterTask=false;
+    void logEvent(Outcome result,const Text& action,const Text& detail={},time_t when=std::time(nullptr)) {
+        if (busy()) {
+            pending.push_back({result,action,detail,when});
+            return;
+        }
+        if (available()) {
+            try { storage->record(result,action,detail,when); }
+            catch (...) { storageStatus=L"Could not write the activity log."; }
+        }
+    }
+
+    void runStorage(int id,fs::path path={}) {
+        if (busy()) return;
+        auto db=storage.get();
+        bool preview=simulations;
+        task=std::async(std::launch::async,[db,path,id,preview]() -> Text {
+            switch (id) {
+            case BackupDb: db->backup(path); return L"Manual backup verified";
+            case RestoreDb: db->restore(path); return L"Database restored";
+            case RebuildDb: db->rebuild(); return L"Empty database created";
+            case WriteDecisions: db->exportDecisions(path); return L"Decisions exported";
+            case Csv: db->exportCsv(path,preview); return L"Activity exported";
+            default: return db->maintain()?L"Automatic backup verified":L"";
+            }
+        });
+        running=id;
+        storageStatus=L"Database operation in progress";
+        SetTimer(hwnd,4,200,nullptr);
+    }
+    int running=0;
+    void pollStorage() {
+        if (!busy() || task.wait_for(std::chrono::seconds(0))!=std::future_status::ready ||
+            !IsWindowEnabled(hwnd)) return;
+        KillTimer(hwnd,4);
+        bool success=false;
+        try {
+            auto message=task.get();
+            storageStatus=message.empty()?L"Database verified":message;
+            if (running!=Maintenance) {
+                logEvent(Outcome::Completed,message);
+                notice=message;
+            }
+            success=true;
+        } catch (const StorageError& e) { storageStatus=e.message; }
+        catch (...) { storageStatus=L"Storage failed. Check folder access and free space."; }
+        for (const auto& e:pending) logEvent(e.result,e.action,e.detail,e.when);
+        pending.clear();
+        if (!success) {
+            logEvent(Outcome::Failed,running==Maintenance?L"Daily maintenance":L"Database operation",storageStatus);
+            notice=storageStatus;
+            if (running!=Maintenance) warn(storageStatus);
+        }
+        bool rebuilt=running==RebuildDb && success;
+        running=0;
+        if (rebuilt && ask(L"Import saved title corrections and identification decisions now? Conflicts require your approval."))
+            storageAction(ReadDecisions);
+        refresh();
+        if (closeAfterTask) {
+            closeAfterTask=false;
+            PostMessageW(hwnd,WM_CLOSE,0,0);
+        }
+    }
+    void maintenance() {
+        if (!available() || !IsWindowEnabled(hwnd)) return;
+        if (!locationIssue(saved).empty() || !outsideMedia(saved,storage->database()) ||
+            !outsideMedia(saved,storage->backupFolder())) return;
+        try { runStorage(Maintenance); }
+        catch (...) { storageStatus=L"Could not start daily maintenance."; }
+    }
+    void storageAction(int id) {
+        try {
+            if (id==Actual || id==Simulated) { simulations=id==Simulated; eventOffset=0; return; }
+            if (id==Older || id==Newer) { eventOffset=std::max(0,eventOffset+(id==Older?7:-7)); return; }
+            if (busy()) { warn(L"Wait for the current database operation to finish."); return; }
+            if (!storage || (!available() && id!=RestoreDb && id!=RebuildDb)) {
+                warn(L"Database unavailable. Review Settings and restart or use Recovery.");
+                return;
+            }
+            if (!(saved==draft)) { warn(L"Save or discard pending settings before managing the database."); return; }
+            if (!locationIssue(saved).empty() || !outsideMedia(saved,storage->database()) ||
+                !outsideMedia(saved,storage->backupFolder())) {
+                warn(L"Resolve the folder conflict and restart before managing storage.");
+                return;
+            }
+            if (id==Clean) {
+                if (ask(L"Remove activity entries older than 30 days from both views? This only affects the activity log.")) {
+                    notice=std::to_wstring(storage->purge())+L" old entries removed";
+                    eventOffset=0;
+                }
+                return;
+            }
+            if (id==RebuildDb) {
+                if (ask(L"Preserve the current database and create an empty one? Settings stay intact. You can import saved decisions. Scanning is deferred."))
+                    runStorage(id);
+                return;
+            }
+            auto path=storageFile(id);
+            if (path.empty()) return;
+            if (!outsideMedia(saved,path)) throw StorageError{L"Choose a location outside media folders."};
+            if (id==RestoreDb && !ask(L"Restore the selected backup after verifying it? The current database will be preserved as a separate file.")) return;
+            if (id==ReadDecisions) {
+                if (!ask(L"Import the selected decisions? Each conflict will be presented separately.")) return;
+                int n=storage->importDecisions(path,[&](const Decision& old,const Decision& next) {
+                    auto describe=[](const Decision& d) {
+                        return d.title+L" / "+d.provider+L" "+d.providerId+L" / "+d.choice;
+                    };
+                    auto text=L"Replace this identification?\n"+old.key+L"\nSaved: "+describe(old)+L"\nImport: "+describe(next);
+                    if (text.size()>190) { warn(L"Conflict is too long for review here. Existing decision retained."); return false; }
+                    return ask(text);
+                });
+                notice=std::to_wstring(n)+L" decisions imported";
+                logEvent(Outcome::Completed,L"Decision import",notice);
+            } else runStorage(id,path);
+        } catch (const StorageError& e) {
+            logEvent(Outcome::Failed,L"Storage request",e.message);
+            warn(e.message);
+        } catch (...) { warn(L"Cannot complete the database request. Check access and available space."); }
+    }
+
     void overview() {
         int a=210, width=w-a-36, half=(width-20)/2;
         label(a,77,width,L"Overview",Heading,Ink,42);
@@ -292,7 +501,7 @@ struct Window {
             label(a+half+44,y,half-44,tool+L"   ·   "+toolStatus(saved.values.at(tool),tool),Body,Muted);
             y+=33;
         }
-        label(a,548,width,L"Phase 1   /   Only settings are available. Media operations and connections are inactive.",Body,Muted);
+        label(a,548,width,storageStatus,Body,Muted);
     }
 
     auto& roots() { return source?draft.sources:draft.plex; }
@@ -490,19 +699,24 @@ struct Window {
             }
             toggle(L"OpenRouter assistance",v.at(L"router"),220,397,245);
             pair(446,L"Model identifier",L"model",L"Monthly limit (whole USD)",L"budget");
-            hint(524,L"No connection tests or spending in Phase 1. Credentials stay in the environment.");
+            hint(524,L"No connection tests or spending in Phase 2. Credentials stay in the environment.");
             break;
         }
         case Recovery:
-            field(L"Data Folder   ·   changes take effect on restart",v.at(L"data"),178,220,0,1);
-            field(L"Automatic backup folder   ·   blank uses Backups inside the Data Folder",v.at(L"backup"),265,220,0,1);
-            hint(356,L"No database is created or moved in Phase 1.");
-            label(220,417,w-268,L"Settings file",Bold);
+            field(L"Data Folder   ·   changes take effect on restart",v.at(L"data"),171,220,0,1);
+            field(L"Automatic backups   ·   blank uses Data Folder / Backups   ·   restart to change",v.at(L"backup"),235,220,0,1);
+            label(220,306,w-268,storageStatus,Bold,available()?Ink:Warning);
+            child(BackupDb,L"Back up now…",220,346,156,35);
+            child(RestoreDb,L"Restore backup…",388,346,168,35);
+            child(RebuildDb,L"Rebuild database…",568,346,180,35);
+            hint(388,L"Seven daily backups are kept when data changes. Manual copies are retained.");
+            child(WriteDecisions,L"Export decisions…",220,428,181,34);
+            child(ReadDecisions,L"Import decisions…",413,428,181,34);
+            label(220,472,w-268,L"Startup settings file   ·   separate from the database",Bold);
             {
-                auto edit=child(490,config.wstring(),220,454,w-268,29,true);
+                auto edit=child(490,config.wstring(),220,505,w-268,29,true);
                 SendMessageW(edit,EM_SETREADONLY,TRUE,0);
             }
-            hint(507,L"Exports contain private folder names. Keep them outside public repositories.");
             break;
         case Startup:
             toggle(L"Minimize to system tray",v.at(L"tray"),220,187,270);
@@ -567,15 +781,16 @@ struct Window {
         createHeader(viewportWidth);
         if (page==Preferences) settings();
         else if (page==Overview) overview();
+        else if (page==Activity) activity();
         else {
             label(208,79,w-250,nav[page-Overview],Heading,Ink,42);
             box(208,152,w-240,138);
             label(234,176,w-300,L"This workspace is planned for a later phase.",Bold);
-            label(234,219,w-300,L"You can configure preferences in Settings. No media operations are available.",Body,Muted);
+            label(234,219,w-300,L"Settings and Activity are available. No media operations are active.",Body,Muted);
         }
         box(174,h-36,w-174,36,Surface);
-        label(196,h-33,w-450,L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 1   ·   Foundation",Body,Muted);
+        label(196,h-33,w-450,busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
+        label(w-200,h-33,185,L"Phase 2   ·   Storage",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -682,6 +897,7 @@ struct Window {
                              Text(choice==1002?L"the selected export":L"default settings")+
                              L"? MOP will restart in Dry Run.")) continue;
                     recover(config,next);
+                    deferred=choice==1003;
                 } catch (...) {
                     warn(L"Recovery failed. Check the export, file permissions and free space. The original settings were preserved.");
                 }
@@ -704,6 +920,7 @@ struct Window {
             disk=saved;
             hadConfig=true;
             notice=L"Dry Run saved separately";
+            if (locationIssue(saved).empty()) logEvent(Outcome::Completed,L"Dry Run enabled");
         } catch (...) {
             notice=L"Dry Run active for this session only";
             warn(L"Dry Run is active now, but could not be saved. Check the settings file and permissions. The next launch may restore Live mode.");
@@ -713,7 +930,7 @@ struct Window {
         auto issue=validate(next);
         if (!issue.empty()) { warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
-            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 1 has no media operations.")) return false;
+            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 2 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
@@ -724,6 +941,8 @@ struct Window {
             hadConfig=true;
             disk=saved=next;
             notice=L"Settings saved";
+            if (storage && outsideMedia(saved,storage->database()))
+                logEvent(Outcome::Completed,L"Settings saved",saved.on(L"dry")?L"Dry Run":L"Live mode");
             return true;
         } catch (...) {
             warn(L"Could not save settings. Check file permissions and available space. Existing settings were preserved.");
@@ -821,6 +1040,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=BackupDb && id<=Newer) { storageAction(id); refresh(); return; }
         if (id>=Overview && id<=Preferences) {
             if (page==Preferences && id!=Preferences) {
                 if (!discard()) return;
@@ -974,6 +1194,11 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
+        if (wp==3 && !self->building) {
+            SetTimer(hwnd,3,15*60*1000,nullptr);
+            self->maintenance();
+        }
+        if (wp==4 && !self->building) self->pollStorage();
         if (wp==1) { KillTimer(hwnd,1); self->updateChecks(); }
         if (wp==2) { KillTimer(hwnd,2); self->updateTools(); }
         return 0;
@@ -992,6 +1217,10 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_APP+2: self->restore(); return 0;
     case WM_CLOSE:
         self->collect();
+        if (self->busy()) {
+            self->closeAfterTask=true;
+            return 0;
+        }
         if (self->discard()) DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
@@ -1016,6 +1245,7 @@ int run(HINSTANCE instance,int show) {
         CloseHandle(lock);
         return 0;
     }
+    app.openStorage();
     WNDCLASSW wc{};
     wc.lpfnWndProc=dispatch;
     wc.hInstance=instance;
@@ -1034,6 +1264,7 @@ int run(HINSTANCE instance,int show) {
     if (!hwnd) return 1;
     SetPropW(hwnd,key.c_str(),HANDLE(INT_PTR(1)));
     ShowWindow(hwnd,show);
+    SetTimer(hwnd,3,2500,nullptr);
     // A conflict detected on launch must not silently restore Live mode
     // the next time the mapping changes. Only the lock holder may save.
     if (app.saved.on(L"dry") && !app.disk.on(L"dry")) {
@@ -1054,6 +1285,8 @@ int run(HINSTANCE instance,int show) {
         }
         if (tabbing) app.reveal(GetFocus());
     }
+    if (app.task.valid()) app.task.wait();
+    app.storage.reset();
     CloseHandle(lock);
     return 0;
 }
