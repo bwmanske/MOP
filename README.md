@@ -34,7 +34,7 @@ The tests use synthetic data. The junction test requires a local NTFS build fold
 - Settings use a versioned UTF-16 file named `MOP.settings` beside the executable, with a per-user fallback in `%APPDATA%\MediaOrganizer` for read-only installations. **Recovery** shows its location. Keep exports private because they include folder and tool paths. Export to a new filename.
 - **Encoding** checks local Windows executable format and expected filenames without running utilities. Non-local tools remain unchecked. Availability does not establish version or preset compatibility.
 - Version 1 settings load with the temporary path blank. Saving uses version 2. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
-- Services display environment variable presence only. No service requests, scans, monitoring, media transfers, encoding or shutdown are active. Use synthetic paths for review. Media workspaces are placeholders.
+- Services display environment variable presence only. Use synthetic paths for review. No service requests, continuous monitoring, transfers, encoding or shutdown are active.
 
 ## Review Phase 2
 
@@ -43,14 +43,20 @@ MOP uses the Windows SQLite library. The local Data Folder defaults to `%APPDATA
 - Under **Settings → Recovery**, change storage locations and restart to apply them. Existing data is not moved automatically. Use an isolated local test directory.
 - Automatic maintenance checks shortly after launch and every 15 minutes while running. It backs up changed data once per local calendar day and keeps seven verified automatic snapshots per inventory in the configured folder. Manual backups have no age limit. Choose a new filename for each manual backup.
 - Restore requires approval and a verified MOP backup. Rebuild starts an empty database after confirmation. Both preserve a separate `.previous.sqlite` copy in the Data Folder. If SQLite companion files prevent replacement, preserve the complete set for review.
-- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation. Scroll through both decisions and choose **Keep saved** or **Use imported** for each conflict. A rebuild offers import. No scans run from the desktop application.
+- Use **Export decisions** to save independent `.mopdecisions` files. Import requires confirmation. Scroll through both decisions and choose **Keep saved** or **Use imported** for each conflict. A rebuild offers import. Saved schedules can repopulate the inventory.
 - **Activity** separates actual operations from simulations. Export the selected view to a new CSV. Both manual and automatic cleanup remove only activity older than 30 days. Protect all database files and exports as private data.
 
 The storage test exercises isolated fixtures, backup rotation, corruption, restore, decision conflicts, CSV export and retention. The window suite covers recovery cancellation, the post-rebuild import offer, settings exports, a failed restore, activity records and long conflict reviews. The storage fixtures require hard-link support on the test volume.
 
-### Scan work in progress
+### Review inventory scanning
 
-The separate discovery library is exercised by the synthetic `scan_discovery` test. It enumerates Source, Plex and Quarantine directories, skips temporary work and reparse points, and reports cancellation or unavailable roots. Semicolon-separated exclusions accept folder names, relative paths, extensions and wildcard patterns using `*` and `?`. A file old enough for the configured interval still needs download and integrity checks. Discovery does not update the inventory, classify missing files or change media.
+Use an isolated Data Folder and synthetic Source, Plex and Quarantine folders. Opening a verified version 1 database upgrades it transactionally to version 2. Older builds cannot open version 2. Back up any test data you want to use with an older build first.
+
+- In **Library**, choose all locations or use **Next** and **Previous** to select a configured root. **Start scan** compares file sizes and timestamps with the saved inventory. **Full rescan** requests fresh attributes for every file. Both preserve reviewed decisions and leave media untouched. **Export summary** writes the latest results per root to a new CSV. Keep this file private because it includes folder paths.
+- Use **Pause scan** to save progress and **Resume paused** to continue. Paused roots stay paused across restarts. Closing MOP during a scan saves progress for automatic continuation. Completed subtrees are skipped and unfinished folders are enumerated again. A change to exclusions or stability settings starts a fresh pass.
+- In **Settings → Locations**, select a Source or Plex entry. In **Scanning**, set its interval in minutes. Zero disables scheduling. Use 1440 for daily and 10080 for weekly. A newly scheduled root with no history is due immediately. MOP checks at startup and about every 15 seconds while open. Missed intervals coalesce into one scan per root. The retry interval applies to offline or incomplete scans. Quarantine is available for manual scans.
+- Separate global and per-root exclusions with semicolons. Use folder names, relative paths, extensions or patterns with `*` and `?`. Temporary work is excluded. Reparse points are skipped. A waiting file has not met the age threshold. An older file still needs download and integrity checks. An unavailable or incomplete root never establishes absence. Missing candidates are retained for review.
+- This phase inventories filesystem metadata. Identification, duplicate analysis, recoverable byte estimates and continuous monitoring remain inactive. The CSV marks unavailable analysis explicitly.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

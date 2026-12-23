@@ -4,7 +4,7 @@
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
-Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage and activity. Read-only discovery is in development. Desktop scan controls and media workflows remain inactive. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage, activity and read-only inventory scans. Media processing remains inactive. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
 
 | If you want to… | Start here |
 |---|---|
@@ -35,13 +35,15 @@ The picture uses short labels for readability. In the application you should be 
 
 ### Phase 2 recovery and activity
 
-In **Settings → Recovery**, review the active database status, set the local data and backup folders, create a manual backup or restore a verified copy. Location changes take effect after restarting MOP. Confirm a rebuild only if you want an empty database. You can then import saved identification decisions. Scanning stays inactive.
+In **Settings → Recovery**, review the active database status, set the local data and backup folders, create a manual backup or restore a verified copy. Location changes take effect after restarting MOP. Confirm a rebuild only if you want an empty database. You can then import saved identification decisions. Enabled schedules can repopulate the inventory.
 
 Open **Activity** to view actual operations or simulated media actions separately. A verified database backup made with Dry Run enabled is a real storage event. Export the selected view to CSV. Cleanup only affects log entries older than 30 days.
 
 ## Screen 2. Scan summary
 
-Choose **Start scan**, then select a directory, drive or the entire collection. Basic inventory results appear before background visual analysis finishes. In this example the inventory is complete and comparison is 62% complete. The duplicate count and potential savings may still change.
+In Phase 2 open **Library**. Leave **All configured folders** selected or use **Next** and **Previous** to select a configured directory or drive. Choose **Start scan** or **Full rescan**. **Pause scan** preserves progress until **Resume paused**. Reopen MOP after an interruption to continue automatically. Select a folder to page through saved files and inspect its summary. **Export summary** saves a CSV with the latest results for each root.
+
+The following mockup illustrates the later analysis workflow. Basic inventory results appear before background visual analysis finishes. In this example the inventory is complete and comparison is 62% complete. The duplicate count and potential savings may still change.
 
 ![Overview with inventory results, background comparison progress and a missing episode ready for review.](mockups/scan-summary.png)
 

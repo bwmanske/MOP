@@ -9,7 +9,7 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phase 1 is approved and merged. The user authorized Phase 2 for SQLite storage, integrity checks, backups, recovery and activity logging. The user subsequently authorized starting scanning as a Phase 2 extension. Use isolated synthetic fixtures only. Do not start Phase 3 without explicit authorization. Production access remains prohibited.
+Phase 1 is approved and merged. The user authorized Phase 2 for SQLite storage, integrity checks, backups, recovery and activity logging. The user subsequently authorized scanning as a Phase 2 extension, including desktop integration, persistent inventory, scheduling and resume. Use isolated synthetic fixtures only. Do not start Phase 3 without explicit authorization. Production access remains prohibited.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

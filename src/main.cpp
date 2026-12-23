@@ -20,7 +20,9 @@ enum Command {
     Apply=300, Revert, Import, Export, Dry, Light, Dark, Sources, Plex, Add, Remove,
     Previous, Next, Autostart, Detect, ShowWindowItem, Quit, Global, Hosts, RootList, ModeBanner,
     BackupDb=350, RestoreDb, RebuildDb, WriteDecisions, ReadDecisions,
-    Actual, Simulated, Csv, Clean, Older, Newer, Maintenance, FirstField=500
+    Actual, Simulated, Csv, Clean, Older, Newer, Maintenance,
+    StartScan=380, FullScan, ResumeScan, PauseScan, PrevRoot, NextRoot, PrevFiles, NextFiles, SummaryCsv, Scheduled,
+    FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
 const wchar_t* icons[]={L"\uE80F",L"\uE8F1",L"\uE9D5",L"\uE7C4",L"\uE714",L"\uE72E",L"\uE81C",L"\uE713"};
@@ -213,7 +215,7 @@ struct Window {
         RECT detail{px(x+144),px(10),width-px(212),px(38)};
         if (detail.right-detail.left>px(110))
             draw(d.hDC,detail,dry?L"Media stays unchanged. Settings can be saved.":
-                 L"Live mode permits changes. Processing is inactive in Phase 2.",Body,fg);
+                 L"Live mode   ·   Inventory scans are read-only.",Body,fg);
     }
     void buttonPaint(DRAWITEMSTRUCT& d) {
         if (d.CtlID==ModeBanner) { paintHeader(d); return; }
@@ -310,8 +312,8 @@ struct Window {
         bool reading=id==RestoreDb || id==ReadDecisions;
         bool choices=id==ReadDecisions || id==WriteDecisions;
         const wchar_t* filter=choices?L"MOP decisions\0*.mopdecisions\0":
-            id==Csv?L"Activity CSV\0*.csv\0":L"MOP database backup\0*.sqlite\0";
-        const wchar_t* ext=choices?L"mopdecisions":id==Csv?L"csv":L"sqlite";
+            (id==Csv || id==SummaryCsv)?L"CSV\0*.csv\0":L"MOP database backup\0*.sqlite\0";
+        const wchar_t* ext=choices?L"mopdecisions":(id==Csv || id==SummaryCsv)?L"csv":L"sqlite";
         wchar_t path[32768]{};
         OPENFILENAMEW dlg{sizeof(dlg)};
         dlg.hwndOwner=hwnd;
@@ -372,6 +374,8 @@ struct Window {
         case WriteDecisions: return L"Decision export";
         case ReadDecisions: return L"Decision import";
         case Clean: return L"Activity cleanup";
+        case SummaryCsv: return L"Scan summary export";
+        case StartScan: case FullScan: case Scheduled: case ResumeScan: return L"Inventory scan";
         case Csv: return L"Activity CSV export";
         case Maintenance: return L"Daily maintenance";
         case Import: return L"Settings import";
@@ -415,6 +419,7 @@ struct Window {
             case RestoreDb: db->restore(path); return L"Database restored";
             case RebuildDb: db->rebuild(); return L"Empty database created";
             case WriteDecisions: db->exportDecisions(path); return L"Decisions exported";
+            case SummaryCsv: db->exportSummary(path); return L"Scan summary exported";
             case Csv: db->exportCsv(path,preview); return L"Activity exported";
             default: return db->maintain()?L"Automatic backup verified":L"";
             }
@@ -428,11 +433,13 @@ struct Window {
         if (!busy() || task.wait_for(std::chrono::seconds(0))!=std::future_status::ready ||
             !IsWindowEnabled(hwnd)) return;
         KillTimer(hwnd,4);
+        bool wasScan=bool(scanning);
+        scanning.reset();
         bool success=false;
         try {
             auto message=task.get();
             storageStatus=message.empty()?L"Database verified":message;
-            if (running!=Maintenance) {
+            if (running!=Maintenance && !wasScan) {
                 logEvent(Outcome::Completed,operation(running),message);
                 notice=message;
             }
@@ -446,7 +453,7 @@ struct Window {
         if (!success) {
             logEvent(Outcome::Failed,operation(running),storageStatus);
             notice=storageStatus;
-            if (running!=Maintenance) warn(storageStatus);
+            if (running!=Maintenance && running!=Scheduled) warn(storageStatus);
         }
         bool rebuilt=running==RebuildDb && success;
         running=0;
@@ -492,7 +499,7 @@ struct Window {
                 return;
             }
             if (id==RebuildDb) {
-                if (ask(L"Preserve the current database and create an empty one? Settings stay intact. You can import saved decisions. Scanning is deferred."))
+                if (ask(L"Preserve the current database and create an empty one? Settings stay intact. You can import saved decisions. Configured schedules may then run."))
                     runStorage(id);
                 return;
             }
@@ -515,6 +522,139 @@ struct Window {
         } catch (...) { failure(id,L"Cannot complete the database request. Check access and available space."); }
     }
 
+    std::shared_ptr<ScanControl> scanning;
+    ULONGLONG scanStarted=0;
+    int selectedRoot=-1,inventoryOffset=0;
+    Text progress() const {
+        if (!scanning) return storageStatus;
+        auto seconds=(GetTickCount64()-scanStarted)/1000;
+        auto files=scanning->examined.load(), expected=scanning->expected.load();
+        Text estimate=L"   ·   Remaining unknown";
+        if (expected>files && files && seconds)
+            estimate=L"   ·   ~"+std::to_wstring(expected-files)+L" left / ~"+
+                     std::to_wstring((expected-files)*seconds/files)+L" s";
+        return Text(scanning->pause?L"Pausing":L"Scanning")+L"   ·   "+std::to_wstring(files)+
+            L" files   ·   "+std::to_wstring(seconds)+L" s   ·   "+
+            std::to_wstring(seconds?files/seconds:0)+L" files/s"+estimate;
+    }
+    void startScan(int id) {
+        bool automatic=id==Scheduled;
+        if (!available()) {
+            if (!automatic) warn(L"Wait for storage to become available.");
+            return;
+        }
+        try {
+            if (automatic && !storage->scanDue(saved)) return;
+            if (scanRoots(saved).empty()) { warn(L"Add a folder in Settings first."); return; }
+            if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database()) {
+                if (!automatic) warn(L"Restart to use the new Data Folder before scanning.");
+                return;
+            }
+            auto control=std::make_shared<ScanControl>();
+            auto mode=automatic?ScanMode::Due:id==ResumeScan?ScanMode::Resume:
+                      id==FullScan?ScanMode::Full:ScanMode::Incremental;
+            int scope=automatic || page==Overview?-1:selectedRoot;
+            task=std::async(std::launch::async,[db=storage.get(),settings=saved,control,mode,scope]() -> Text {
+                db->scan(settings,mode,scope,*control);
+                if (control->total==0) return L"No eligible folders. Resume paused scans separately.";
+                if (control->pause) return L"Scan paused. Progress saved.";
+                if (control->interrupt) return L"Scan interrupted. Progress saved.";
+                return L"Scan finished. Select a folder for details.";
+            });
+            if (!automatic && page==Overview) { page=Library; selectedRoot=-1; }
+            scanning=control;
+            scanStarted=GetTickCount64();
+            inventoryOffset=0;
+            running=id;
+            SetTimer(hwnd,4,200,nullptr);
+            refresh();
+        } catch (...) {
+            if (!automatic) warn(L"Unable to start scanning. Check the saved locations.");
+            storageStatus=L"Could not start scan.";
+        }
+    }
+
+    void library() {
+        auto locations=scanRoots(saved);
+        if (selectedRoot>=int(locations.size())) selectedRoot=-1;
+        label(202,63,w-410,L"Library",Heading,Ink,44);
+        child(SummaryCsv,L"Export summary…",w-211,70,182,36);
+        auto readOnly=[&](int id,const Text& text,int x,int y,int width) {
+            auto edit=child(id,text,x,y,width,29,true);
+            SendMessageW(edit,EM_SETREADONLY,TRUE,0);
+        };
+        Text scope=L"All configured folders";
+        if (selectedRoot>=0) scope=locations[selectedRoot].role()+L"   /   "+locations[selectedRoot].path;
+        readOnly(470,scope,202,124,w-448);
+        child(PrevRoot,L"Previous",w-237,122,100,34);
+        child(NextRoot,L"Next",w-129,122,100,34);
+        if (scanning) child(PauseScan,scanning->pause?L"Pausing…":L"Pause scan",202,171,152,36);
+        else {
+            child(StartScan,L"Start scan",202,171,136,36);
+            child(FullScan,L"Full rescan",350,171,136,36);
+            child(ResumeScan,L"Resume paused",498,171,168,36);
+        }
+        readOnly(471,progress(),202,223,w-231);
+        box(202,268,w-231,317);
+        if (!available()) {
+            label(218,290,w-267,scanning?L"Saving progress. Files remain unchanged.":storageStatus,Bold);
+            return;
+        }
+        try {
+            auto summaries=storage->summaries();
+            if (selectedRoot<0) {
+                label(218,282,w-268,L"Latest results by folder   ·   Select Next to inspect the inventory",Bold);
+                if (inventoryOffset>=int(locations.size())) inventoryOffset=0;
+                int y=326;
+                for (int i=inventoryOffset;i<std::min(inventoryOffset+6,int(locations.size()));++i) {
+                    auto& root=locations[i];
+                    Text state=L"Not scanned";
+                    for (auto& s:summaries) if (root.path==s.path && root.role()==s.role)
+                        state=s.status+L"   ·   "+std::to_wstring(s.examined)+L" files";
+                    label(218,y,228,state,Bold);
+                    label(454,y,w-512,root.path);
+                    y+=41;
+                }
+                if (inventoryOffset) child(PrevFiles,L"Previous folders",202,601,144,34);
+                if (inventoryOffset+6<int(locations.size())) child(NextFiles,L"More folders",357,601,134,34);
+                if (locations.empty()) label(218,328,w-270,L"Add Source or Plex folders in Settings first.");
+            } else {
+                auto& root=locations[selectedRoot];
+                Text stats=L"No scan recorded";
+                for (auto& s:summaries) if (root.path==s.path && root.role()==s.role)
+                    stats=s.status+L"   ·   "+std::to_wstring(s.examined)+L" examined   ·   "+
+                        std::to_wstring(s.added)+L" new   ·   "+std::to_wstring(s.modified)+L" changed   ·   "+
+                        std::to_wstring(s.missing)+L" missing candidates   ·   "+std::to_wstring(s.errors)+L" errors   ·   "+
+                        std::to_wstring(s.deferred)+L" waiting   ·   "+std::to_wstring(s.elapsed)+L" s";
+                readOnly(478,stats,218,279,w-268);
+                auto rows=storage->inventory(root,inventoryOffset,7);
+                for (int i=0;i<int(rows.size()) && i<6;++i) {
+                    auto& file=rows[i];
+                    int y=320+39*i;
+                    label(218,y,156,!file.available?L"Check location":file.oldEnough?L"Recorded":L"Waiting");
+                    readOnly(472+i,file.path,383,y,w-437);
+                }
+                if (inventoryOffset) child(PrevFiles,L"Previous files",202,601,144,34);
+                if (rows.size()>6) child(NextFiles,L"Next files",357,601,134,34);
+            }
+            label(510,602,w-550,L"Read-only inventory   ·   Identification pending",Body,Muted);
+        } catch (...) { label(218,310,w-268,L"Cannot load inventory. Check database integrity.",Bold,Warning); }
+    }
+    void scanCommand(int id) {
+        int count=int(scanRoots(saved).size());
+        if (id==PauseScan) {
+            if (scanning) scanning->pause=true;
+        } else if (id==NextRoot || id==PrevRoot) {
+            selectedRoot=id==NextRoot?(selectedRoot==count-1?-1:selectedRoot+1):
+                         selectedRoot<0?count-1:selectedRoot-1;
+            inventoryOffset=0;
+        } else if (id==NextFiles || id==PrevFiles)
+            inventoryOffset=std::max(0,inventoryOffset+(id==NextFiles?6:-6));
+        else if (id==SummaryCsv) storageAction(id);
+        else { startScan(id); return; }
+        refresh();
+    }
+
     void overview() {
         int a=210, width=w-a-36, half=(width-20)/2;
         label(a,77,width,L"Overview",Heading,Ink,42);
@@ -523,12 +663,13 @@ struct Window {
         label(a+24,185,width-48,L"Library locations",Bold);
         label(a+24,226,half-20,std::to_wstring(saved.sources.size())+L"   Source folders",Heading,Ink,40);
         label(a+half+12,226,half-20,std::to_wstring(saved.plex.size())+L"   Plex folders",Heading,Ink,40);
-        label(a+24,282,width-48,L"These counts reflect saved settings. No folders have been scanned.",Body,Muted);
+        label(a+24,282,width-48,L"Open Library to scan saved locations and inspect the inventory.",Body,Muted);
         box(a,346,half,175);
         box(a+half+20,346,width-half-20,175);
         label(a+24,362,half-44,L"Getting started",Bold);
         label(a+24,400,half-44,L"Add folders and review your preferences.",Body,Muted);
         child(Locations,L"Open settings",a+24,455,154,38);
+        child(StartScan,L"Start scan",a+188,455,132,38);
         label(a+half+44,362,half-44,L"External tools",Bold);
         int y=396;
         for (Text tool:{L"HandBrakeCLI",L"FFmpeg",L"FFprobe"}) {
@@ -656,7 +797,7 @@ struct Window {
                 field(L"Incremental scan interval (minutes)",f.at(L"minutes"),360,220,col);
                 hint(434,L"0 disables the schedule. Use 1440 for daily or 10080 for weekly.");
             } else hint(336,L"Select a Source or Plex folder in Locations to configure its scan interval.");
-            hint(501,L"Choose the folder in Locations. Monitoring and scheduled scans are inactive.");
+            hint(501,L"Schedules run while MOP is open. Missed runs are combined on startup.");
             break;
         case Limits: {
             child(Global,L"Global",220,176,100,33);
@@ -815,6 +956,7 @@ struct Window {
         createHeader(viewportWidth);
         if (page==Preferences) settings();
         else if (page==Overview) overview();
+        else if (page==Library) library();
         else if (page==Activity) activity();
         else {
             label(208,79,w-250,nav[page-Overview],Heading,Ink,42);
@@ -823,8 +965,8 @@ struct Window {
             label(234,219,w-300,L"Settings and Activity are available. No media operations are active.",Body,Muted);
         }
         box(174,h-36,w-174,36,Surface);
-        label(196,h-33,w-450,busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 2   ·   Storage",Body,Muted);
+        label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
+        label(w-200,h-33,185,L"Phase 2   ·   Inventory",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -984,6 +1126,7 @@ struct Window {
         }
     }
     bool persist(const Settings& next) {
+        if (scanning) { warn(L"Pause the scan before changing settings."); return false; }
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
@@ -1108,6 +1251,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=StartScan && id<=SummaryCsv) { scanCommand(id); return; }
         if (id>=BackupDb && id<=Newer) { storageAction(id); refresh(); return; }
         if (id>=Overview && id<=Preferences) {
             if (page==Preferences && id!=Preferences) {
@@ -1190,7 +1334,7 @@ struct Window {
         tray.uFlags=NIF_MESSAGE|NIF_TIP|NIF_ICON;
         tray.uCallbackMessage=trayMessage;
         tray.hIcon=appIcon();
-        wcscpy_s(tray.szTip,L"MOP — Idle");
+        wcscpy_s(tray.szTip,L"MOP — Media Organizer for Plex");
         if (Shell_NotifyIconW(NIM_ADD,&tray)) {
             inTray=true;
             ShowWindow(hwnd,SW_HIDE);
@@ -1206,7 +1350,7 @@ struct Window {
         POINT point{};
         GetCursorPos(&point);
         HMENU menu=CreatePopupMenu();
-        AppendMenuW(menu,MF_STRING,ShowWindowItem,L"Open MOP — Idle");
+        AppendMenuW(menu,MF_STRING,ShowWindowItem,L"Open MOP");
         AppendMenuW(menu,MF_STRING,Quit,L"Exit");
         SetForegroundWindow(hwnd);
         TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
@@ -1270,7 +1414,15 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             SetTimer(hwnd,3,15*60*1000,nullptr);
             self->maintenance();
         }
-        if (wp==4 && !self->building) self->pollStorage();
+        if (wp==4 && !self->building) {
+            if (self->scanning && self->page==Library)
+                SetDlgItemTextW(hwnd,471,self->progress().c_str());
+            self->pollStorage();
+        }
+        if (wp==5 && !self->building && IsWindowEnabled(hwnd)) {
+            SetTimer(hwnd,5,15000,nullptr);
+            self->startScan(Scheduled);
+        }
         if (wp==1) { KillTimer(hwnd,1); self->updateChecks(); }
         if (wp==2) { KillTimer(hwnd,2); self->updateTools(); }
         return 0;
@@ -1290,6 +1442,7 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_CLOSE:
         self->collect();
         if (self->busy()) {
+            if (self->scanning) self->scanning->interrupt=true;
             self->closeAfterTask=true;
             return 0;
         }
@@ -1337,6 +1490,7 @@ int run(HINSTANCE instance,int show) {
     SetPropW(hwnd,key.c_str(),HANDLE(INT_PTR(1)));
     ShowWindow(hwnd,show);
     SetTimer(hwnd,3,2500,nullptr);
+    SetTimer(hwnd,5,1000,nullptr);
     // A conflict detected on launch must not silently restore Live mode
     // the next time the mapping changes. Only the lock holder may save.
     if (app.saved.on(L"dry") && !app.disk.on(L"dry")) {

@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Initial scan implementation is authorized within Phase 2. Phase 3 and production access remain on hold.
+**Phase**  Phase 1 is approved. Phase 2 covers storage, integrity checks, backups, recovery and activity logging. Desktop scanning, inventory persistence, scheduling and scan recovery are authorized within Phase 2. Phase 3 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -115,6 +115,12 @@ Check integrity at startup. Use consistent database snapshots for daily changed-
 ## 5. Identification and comparison
 
 **Initial discovery.** Stream relative names, sizes and last-write timestamps from configured Source, Plex and Quarantine roots without reading file contents. Exclude temporary work, apply global and local rules, skip reparse points and distinguish incomplete, canceled and unavailable roots. Age alone does not prove download completion. No observation or absence authorizes a filesystem change.
+
+**Phase 2 inventory.** Upgrade validated version 1 databases transactionally. Store the latest pass per configured root and retain file revisions and location history independently of the activity log. Discovery workers use the configured global and per-server scan limits with a ceiling of 32 workers. Serialize database writes. Commit observations and completed subtree checkpoints together in batches of up to 128 files or 64 directories. Store recent observations as waiting. Do not promote a file to processing based on age.
+
+**Scheduling and restart.** Poll enabled Source and Plex schedules at startup and approximately every 15 seconds while idle. Zero minutes disables scheduling. A root without a prior pass is due immediately when scheduled. Measure the next interval from completion. Coalesce overdue work and retry unavailable or incomplete locations after the configured delay. Resume interrupted scans automatically and leave user-paused work paused. Revisit unfinished directories, deduplicate observations for the same pass and skip committed subtrees. Changed exclusions or stability settings invalidate the checkpoint. When a previously scanned root resolves to a different location, hold updates pending correction.
+
+**Absence and scope.** Only an uninterrupted complete traversal can flag unseen, included entries as missing candidates. Never remove a record on this evidence alone. Keep reviewed decisions intact. Summaries and CSV exports cover the latest results per root. Identification, duplicate assessment and estimates of reclaimable space need separate analysis.
 
 **Scan sequence.** Prefer basic inventory to expensive analysis. Resolve overlapping mapped and UNC locations, apply exclusions, record reachability and check the stability interval. The default is ten minutes unchanged. An active download remains ineligible even when an individual file looks stable. Reuse results only for unchanged inputs and applicable analysis settings. Schedule visual work separately with its own pause control.
 

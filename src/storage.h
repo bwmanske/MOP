@@ -1,5 +1,6 @@
 #pragma once
-#include "settings.h"
+#include "scan.h"
+#include <atomic>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -18,6 +19,21 @@ struct Decision {
 };
 using Resolve = std::function<bool(const Decision&,const Decision&)>;
 struct StorageError { Text message; };
+
+enum class ScanMode { Due, Incremental, Full, Resume };
+struct ScanControl {
+    std::atomic<bool> pause{false}, interrupt{false};
+    std::atomic<long long> examined{0}, expected{0}, completed{0}, total{0};
+};
+struct ScanSummary {
+    Text role,path,status;
+    long long examined=0,added=0,modified=0,missing=0,deferred=0,errors=0,elapsed=0;
+};
+struct InventoryItem {
+    Text path;
+    long long size;
+    bool available,oldEnough;
+};
 
 // A single writer owns the local database. Opening never implicitly replaces it.
 class Storage {
@@ -42,6 +58,11 @@ public:
     int purge(time_t now=std::time(nullptr));
     std::vector<Event> events(int offset,int limit,bool simulations) const;
     void exportCsv(const fs::path&,bool simulations) const;
+    bool scanDue(const Settings&,time_t now=std::time(nullptr)) const;
+    void scan(const Settings&,ScanMode,int selected,ScanControl&,time_t now=std::time(nullptr));
+    std::vector<ScanSummary> summaries() const;
+    std::vector<InventoryItem> inventory(const ScanRoot&,int offset,int limit) const;
+    void exportSummary(const fs::path&) const;
     void remember(const Decision&);
     std::vector<Decision> decisions() const;
     void exportDecisions(const fs::path&) const;

@@ -2,6 +2,7 @@
 #include "settings.h"
 #include <cstdint>
 #include <functional>
+#include <set>
 
 namespace mop {
 enum class Location { Source, Plex, Quarantine };
@@ -25,5 +26,20 @@ struct ScanResult {
 // caller's thread. No result authorizes removal or modification of a file.
 using Observe = std::function<void(const ScanResult&,const Observation&)>;
 using Canceled = std::function<bool()>;
+struct ScanRoot {
+    Location location;
+    Text path, exclude;
+    long long minutes;
+    Text role() const;
+};
+std::vector<ScanRoot> scanRoots(const Settings&);
+using Included = std::function<bool(const fs::path&)>;
+Included inclusionFilter(const Settings&,const ScanRoot&);
+struct Checkpoints {
+    bool full=false;
+    std::set<Text> completed;
+    std::function<void(const Text&)> finish;
+};
+ScanResult discoverRoot(const Settings&,const ScanRoot&,const Observe&,const Canceled&,const Checkpoints&);
 std::vector<ScanResult> discover(const Settings&,const Observe&,const Canceled& canceled={});
 }

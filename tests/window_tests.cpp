@@ -324,6 +324,56 @@ void testActivityAndReview(const fs::path& exe,Settings settings) {
     fs::remove(choices);
 }
 
+void testScanUi(const fs::path& exe) {
+    auto dir=exe.parent_path();
+    auto config=dir/L"MOP.settings";
+    auto original=load(config);
+    auto s=original;
+    auto source=dir/L"TestScan";
+    CHECK(fs::create_directory(source));
+    s.sources.front()[L"path"]=source.wstring();
+    s.values[L"temporary"]=L"";
+    s.sources.front()[L"minutes"]=L"60";
+    auto film=source/L"Épisode.mkv";
+    std::ofstream(film)<<"unchanged";
+    auto stamp=fs::last_write_time(film);
+    save(config,s,true);
+    auto checkFile=[&](HWND h,const Text& expected) {
+        for (int i=0;i<250;++i) {
+            if (controlText(h,472)==expected) return;
+            Sleep(20);
+        }
+        throw std::runtime_error("Missing inventory row");
+    };
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        click(h,101);
+        click(h,385);
+        checkFile(h,film.filename().wstring());
+        checkBanner(h,true);
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    auto another=source/L"Another.mp4";
+    std::ofstream(another)<<"added";
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        click(h,101);
+        click(h,385);
+        checkFile(h,film.filename().wstring());
+        click(h,380);
+        checkFile(h,another.filename().wstring());
+        CHECK(controlText(h,473)==film.filename().wstring());
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    CHECK(fs::last_write_time(film)==stamp && fs::file_size(film)==9);
+    CHECK(fs::remove(another) && fs::remove(film) && fs::remove(source));
+    save(config,original,true);
+}
+
 int wmain(int argc,wchar_t** argv) try {
     CHECK(argc==2 || argc==4);
     auto dir=fs::current_path()/(L"ui-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
@@ -422,6 +472,7 @@ int wmain(int argc,wchar_t** argv) try {
     }
     CHECK(!fs::exists(dir/L"Synthetic") && fs::exists(dir/L"Data/MOP.sqlite"));
     testActivityAndReview(exe,load(config));
+    testScanUi(exe);
     // A failed integrity check offers recovery without writing the database.
     auto db=dir/L"Data/MOP.sqlite";
     std::ofstream(db,std::ios::binary)<<"corrupt";

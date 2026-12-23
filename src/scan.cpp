@@ -57,7 +57,7 @@ struct Search {
 };
 
 void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
-          std::uint64_t cutoff,const Observe& observe,const Canceled& canceled) {
+          std::uint64_t cutoff,const Observe& observe,const Canceled& canceled,const Checkpoints& checkpoints) {
     const auto& root=result.root;
     auto fail=[&](DWORD code,bool unavailable) {
         if (!result.errors++) result.firstError=code;
@@ -68,11 +68,19 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
         result.state=ScanState::Canceled;
         return true;
     };
-    std::vector<fs::path> pending(1);
+    struct Step { fs::path path; bool finish=false; size_t failures=0; };
+    std::vector<Step> pending(1);
     while (!pending.empty()) {
         if (stop()) return;
-        auto parent=std::move(pending.back());
+        auto step=std::move(pending.back());
         pending.pop_back();
+        const auto& parent=step.path;
+        if (step.finish) {
+            if (checkpoints.finish && step.failures==result.errors+result.skippedLinks)
+                checkpoints.finish(parent.wstring());
+            continue;
+        }
+        if (checkpoints.completed.count(parent.wstring())) continue;
         auto dir=parent.empty()?root:root/parent;
         if (!temporary.empty() && locationIdentity(dir.wstring()).find(temporary)==0) {
             ++result.excluded;
@@ -101,6 +109,8 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
             if (code!=ERROR_FILE_NOT_FOUND) fail(code,parent.empty());
             continue;
         }
+        if (checkpoints.finish && !parent.empty())
+            pending.push_back({parent,true,result.errors+result.skippedLinks});
         do {
             if (stop()) return;
             if (!wcscmp(item.cFileName,L".") || !wcscmp(item.cFileName,L"..")) continue;
@@ -112,9 +122,22 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
                 result.state=ScanState::Incomplete;
                 continue;
             }
-            if (directory) { pending.push_back(relative); continue; }
+            if (directory) { pending.push_back({relative}); continue; }
             auto modified=ticks(item.ftLastWriteTime);
             auto size=(std::uint64_t(item.nFileSizeHigh)<<32)|item.nFileSizeLow;
+            if (checkpoints.full) {
+                WIN32_FILE_ATTRIBUTE_DATA fresh{};
+                if (!GetFileAttributesExW((root/relative).c_str(),GetFileExInfoStandard,&fresh)) {
+                    fail(GetLastError(),false);
+                    continue;
+                }
+                if (fresh.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) {
+                    fail(ERROR_FILE_INVALID,false);
+                    continue;
+                }
+                modified=ticks(fresh.ftLastWriteTime);
+                size=(std::uint64_t(fresh.nFileSizeHigh)<<32)|fresh.nFileSizeLow;
+            }
             ++result.observed;
             observe(result,{relative,size,modified,modified!=0 && modified<=cutoff});
         } while (FindNextFileW(search.handle,&item));
@@ -124,8 +147,39 @@ void walk(ScanResult& result,const Exclusions& rules,const Text& temporary,
 }
 } // namespace
 
-std::vector<ScanResult> discover(const Settings& settings,const Observe& observe,const Canceled& canceled) {
-    if (!observe || !validate(settings).empty()) throw std::invalid_argument("Check scan settings");
+Text ScanRoot::role() const {
+    return location==Location::Source?L"Source":location==Location::Plex?L"Plex":L"Quarantine";
+}
+std::vector<ScanRoot> scanRoots(const Settings& settings) {
+    std::vector<ScanRoot> result;
+    auto add=[&](Location role,const Fields& f) {
+        result.push_back({role,f.at(L"path"),f.at(L"exclude"),std::stoll(f.at(L"minutes"))});
+    };
+    for (auto& f:settings.sources) add(Location::Source,f);
+    for (auto& f:settings.plex) add(Location::Plex,f);
+    auto& q=settings.values.at(L"Quarantine");
+    if (!q.empty()) result.push_back({Location::Quarantine,q,L"",0});
+    return result;
+}
+
+Included inclusionFilter(const Settings& settings,const ScanRoot& root) {
+    Exclusions rules;
+    rules.add(settings.values.at(L"exclude"));
+    rules.add(root.exclude);
+    auto temp=settings.values.at(L"temporary");
+    if (!temp.empty()) temp=locationIdentity(temp);
+    auto prefix=locationIdentity(root.path);
+    return [rules,temp,prefix,base=fs::path(root.path)](const fs::path& relative) {
+        if (!temp.empty() && (prefix+folded(relative.wstring())+L"\\").find(temp)==0) return false;
+        if (rules.skip(base,relative,false)) return false;
+        for (auto dir=relative.parent_path();!dir.empty() && dir!=dir.root_path();dir=dir.parent_path())
+            if (rules.skip(base,dir,true)) return false;
+        return true;
+    };
+}
+
+ScanResult discoverRoot(const Settings& settings,const ScanRoot& root,const Observe& observe,
+                        const Canceled& canceled,const Checkpoints& checkpoints) {
     auto& values=settings.values;
     FILETIME now{};
     GetSystemTimeAsFileTime(&now);
@@ -135,19 +189,19 @@ std::vector<ScanResult> discover(const Settings& settings,const Observe& observe
     if (!temp.empty()) temp=locationIdentity(temp);
     Exclusions global;
     global.add(values.at(L"exclude"));
+    global.add(root.exclude);
+    ScanResult result{root.location,fs::path(root.path).lexically_normal()};
+    walk(result,global,temp,cutoff,observe,canceled,checkpoints);
+    return result;
+}
+
+std::vector<ScanResult> discover(const Settings& settings,const Observe& observe,const Canceled& canceled) {
+    if (!observe || !validate(settings).empty()) throw std::invalid_argument("Check scan settings");
     std::vector<ScanResult> results;
-    auto scan=[&](Location role,const Text& path,const Text& exclusions) {
-        auto rules=global;
-        rules.add(exclusions);
-        results.push_back({role,fs::path(path).lexically_normal()});
-        walk(results.back(),rules,temp,cutoff,observe,canceled);
-        return results.back().state!=ScanState::Canceled;
-    };
-    for (const auto& source:settings.sources)
-        if (!scan(Location::Source,source.at(L"path"),source.at(L"exclude"))) return results;
-    for (const auto& plex:settings.plex)
-        if (!scan(Location::Plex,plex.at(L"path"),plex.at(L"exclude"))) return results;
-    if (!values.at(L"Quarantine").empty()) scan(Location::Quarantine,values.at(L"Quarantine"),L"");
+    for (auto& root:scanRoots(settings)) {
+        results.push_back(discoverRoot(settings,root,observe,canceled,{}));
+        if (results.back().state==ScanState::Canceled) break;
+    }
     return results;
 }
 }

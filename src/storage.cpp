@@ -1,4 +1,7 @@
 #include "storage.h"
+#include <future>
+#include <mutex>
+#include <chrono>
 #include <winsqlite/winsqlite3.h>
 #include <algorithm>
 #include <objbase.h>
@@ -83,7 +86,28 @@ CREATE TABLE decisions(
 );
 )sql";
 
-void initialize(Db& db) {
+void installScanSchema(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE scans(root INTEGER PRIMARY KEY REFERENCES roots(id), pass INTEGER NOT NULL,
+            status TEXT NOT NULL, rules TEXT NOT NULL, full INTEGER NOT NULL,
+            started INTEGER NOT NULL, finished INTEGER NOT NULL, retry INTEGER NOT NULL,
+            errors INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0,
+            elapsed INTEGER NOT NULL DEFAULT 0, scheduled INTEGER NOT NULL,
+            examined INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0,
+            modified INTEGER NOT NULL DEFAULT 0, waiting INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE checkpoints(root INTEGER NOT NULL REFERENCES roots(id),
+            path TEXT NOT NULL, PRIMARY KEY(root,path));
+        CREATE TABLE sightings(file INTEGER PRIMARY KEY REFERENCES files(id), pass INTEGER NOT NULL,
+            kind TEXT NOT NULL, old_enough INTEGER NOT NULL);
+        CREATE INDEX revision_file ON revisions(file,id);
+        CREATE INDEX sightings_pass ON sightings(pass,kind);
+        CREATE TRIGGER scan_changed AFTER UPDATE ON scans
+            BEGIN UPDATE metadata SET revision=revision+1 WHERE id=1; END;
+        PRAGMA user_version=2;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,bool legacy=false) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -114,6 +138,7 @@ void initialize(Db& db) {
             db.exec(sql.c_str());
         }
     }
+    if (!legacy) installScanSchema(db);
     tx.commit();
 }
 
@@ -129,19 +154,21 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly) {
+Schema referenceSchema(bool decisionsOnly,bool legacy=false) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
-    else initialize(memory);
+    else initialize(memory,legacy);
     return schemaOf(memory);
 }
 void check(const Db& db,bool decisionsOnly=false) {
     static const auto full=referenceSchema(false);
     static const auto choices=referenceSchema(true);
-    ensure(schemaOf(db)==(decisionsOnly?choices:full),
+    static const auto legacy=referenceSchema(false,true);
+    auto version=scalar(db,"PRAGMA user_version");
+    ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           scalar(db,"PRAGMA user_version")==L"1" &&
+           (version==L"1" || (!decisionsOnly && version==L"2")) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -223,6 +250,12 @@ struct Storage::State : Db {
         exec("PRAGMA foreign_keys=ON");
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
+        if (scalar(*this,"PRAGMA user_version")==L"1") {
+            Transaction tx(*this);
+            installScanSchema(*this);
+            check(*this);
+            tx.commit();
+        }
     }
 };
 
@@ -366,7 +399,7 @@ void Storage::replace(const fs::path& source) {
         Db input(source);
         check(input);
         snapshot(input,tmp.path);
-        Db restored(tmp.path,true);
+        State restored(tmp.path);
         restored.exec("UPDATE metadata SET backed=0,day=''");
     }
     check(Db(tmp.path));
@@ -424,12 +457,7 @@ std::vector<Event> Storage::events(int offset,int limit,bool simulated) const {
     }
     return rows;
 }
-void Storage::exportCsv(const fs::path& dest,bool simulated) const {
-    checkOutput(dest);
-    Staged tmp(dest);
-    std::ofstream out(tmp.path,std::ios::binary);
-    out<<"\xef\xbb\xbfLocal time,Result,Action,Detail\r\n";
-    auto cell=[&](Text value) {
+static void csvValue(std::ofstream& out,Text value) {
         auto first=value.find_first_not_of(L" \t\r\n");
         if (first!=Text::npos && Text(L"+-=@").find(value[first])!=Text::npos) value.insert(0,1,L'\'');
         for (size_t i=0;(i=value.find(L'"',i))!=Text::npos;i+=2) value.insert(i,1,L'"');
@@ -438,7 +466,52 @@ void Storage::exportCsv(const fs::path& dest,bool simulated) const {
         std::string encoded(n,0);
         WideCharToMultiByte(CP_UTF8,0,value.c_str(),-1,encoded.data(),n,nullptr,nullptr);
         out<<'"'<<encoded.c_str()<<'"';
-    };
+}
+
+std::vector<ScanSummary> Storage::summaries() const {
+    ensure(ready());
+    Query rows(*state,R"sql(
+        SELECT r.role,r.path,s.status,s.examined,s.added,s.modified,s.missing,s.waiting,s.errors,s.elapsed
+          FROM scans s JOIN roots r ON r.id=s.root ORDER BY s.finished DESC,r.id
+    )sql");
+    std::vector<ScanSummary> result;
+    while (rows.row()) result.push_back({rows.text(),rows.text(1),rows.text(2),rows.number(3),rows.number(4),
+        rows.number(5),rows.number(6),rows.number(7),rows.number(8),rows.number(9)});
+    return result;
+}
+
+std::vector<InventoryItem> Storage::inventory(const ScanRoot& root,int offset,int limit) const {
+    ensure(ready() && offset>=0 && limit>0);
+    Query q(*state,"SELECT f.path,v.size,f.available,t.old_enough FROM roots r JOIN files f ON r.id=f.root "
+                   "JOIN revisions v ON v.id=(SELECT max(id) FROM revisions WHERE file=f.id) "
+                   "JOIN sightings t ON t.file=f.id WHERE r.role=? AND r.path=? ORDER BY f.path LIMIT ? OFFSET ?");
+    q.bind(1,root.role()); q.bind(2,root.path); q.bind(3,limit); q.bind(4,offset);
+    std::vector<InventoryItem> rows;
+    while (q.row()) rows.push_back({q.text(),q.number(1),q.number(2)!=0,q.number(3)!=0});
+    return rows;
+}
+
+void Storage::exportSummary(const fs::path& dest) const {
+    checkOutput(dest);
+    Staged tmp(dest);
+    std::ofstream out(tmp.path,std::ios::binary);
+    out<<"\xef\xbb\xbfRole,Folder,Status,Examined,New,Modified,Missing candidates,Waiting,Errors,Seconds,Duplicates,Unidentified,Recoverable bytes\r\n";
+    for (auto& s:summaries()) {
+        csvValue(out,s.role); out<<','; csvValue(out,s.path); out<<','; csvValue(out,s.status);
+        out<<','<<s.examined<<','<<s.added<<','<<s.modified<<','<<s.missing<<','<<s.deferred
+           <<','<<s.errors<<','<<s.elapsed<<",Not analyzed,Not analyzed,Not analyzed\r\n";
+    }
+    out.close();
+    ensure(bool(out),L"Cannot write scan summary.");
+    tmp.publish(dest);
+}
+
+void Storage::exportCsv(const fs::path& dest,bool simulated) const {
+    checkOutput(dest);
+    Staged tmp(dest);
+    std::ofstream out(tmp.path,std::ios::binary);
+    out<<"\xef\xbb\xbfLocal time,Result,Action,Detail\r\n";
+    auto cell=[&](const Text& value) { csvValue(out,value); };
     for (int offset=0;;offset+=200) {
         auto batch=events(offset,200,simulated);
         for (auto& event:batch) {
@@ -451,6 +524,269 @@ void Storage::exportCsv(const fs::path& dest,bool simulated) const {
     ensure(bool(out),L"CSV write failed. Check available space and permissions.");
     tmp.publish(dest);
 }
+
+namespace {
+using Id=sqlite3_int64;
+struct Job {
+    ScanRoot root;
+    Id id=0,pass=0;
+    Text host;
+    int limit=1;
+    bool resumed=false, full=false;
+    Text identity;
+    bool remapped=false;
+};
+
+bool eligible(const Db& db,const ScanRoot& root,ScanMode mode,time_t now) {
+    Query q(db,"SELECT status,finished,retry,scheduled FROM scans s JOIN roots r ON s.root=r.id "
+               "WHERE r.role=? AND r.path=?");
+    q.bind(1,root.role()); q.bind(2,root.path);
+    bool exists=q.row();
+    if (mode==ScanMode::Resume) return exists && q.text()==L"Paused";
+    if (exists && q.text()==L"Paused") return false;
+    if (mode!=ScanMode::Due) return true;
+    if (!exists) return root.minutes>0;
+    if (q.text()==L"Running") return true;
+    if (q.number(2)>0) return (!q.number(3) || root.minutes>0) && now>=q.number(2);
+    return root.minutes && now>=q.number(1)+root.minutes*60;
+}
+
+void saveFile(const Db& db,const Job& job,const Observation& file,time_t now) {
+    const auto name=file.relative.wstring();
+    Query prior(db,"SELECT f.id,f.available,v.size,v.modified,coalesce(t.pass,0),coalesce(t.kind,''),t.old_enough "
+                   "FROM files f LEFT JOIN revisions v ON v.id=(SELECT max(id) FROM revisions WHERE file=f.id) "
+                   "LEFT JOIN sightings t ON t.file=f.id WHERE f.root=? AND f.path=?");
+    prior.bind(1,job.id); prior.bind(2,name);
+    bool known=prior.row();
+    bool changed=!known || prior.number(2)!=Id(file.size) || prior.number(3)!=Id(file.modifiedTicks);
+    // An interrupted flat directory is enumerated again. Already committed
+    // entries in this pass need no second inventory update.
+    if (job.resumed && known && !changed && prior.number(4)==job.pass && (prior.number(6)!=0)==file.oldEnough) return;
+    Id id;
+    if (!known) {
+        Query add(db,"INSERT INTO files(root,path) VALUES(?,?)");
+        add.bind(1,job.id); add.bind(2,name); add.row();
+        id=sqlite3_last_insert_rowid(db.db);
+        Query history(db,"INSERT INTO path_history VALUES(?,?,?)");
+        history.bind(1,id); history.bind(2,name); history.bind(3,now); history.row();
+    } else {
+        id=prior.number();
+        if (!prior.number(1)) {
+            Query back(db,"UPDATE files SET available=1 WHERE id=?");
+            back.bind(1,id); back.row();
+        }
+    }
+    if (changed) {
+        Query revision(db,"INSERT INTO revisions(file,size,modified) VALUES(?,?,?)");
+        revision.bind(1,id); revision.bind(2,Id(file.size)); revision.bind(3,Id(file.modifiedTicks));
+        revision.row();
+    }
+    Text kind=!known?L"New":changed?L"Modified":L"Unchanged";
+    if (known && prior.number(4)==job.pass && (!changed || prior.text(5)==L"New")) kind=prior.text(5);
+    Query sight(db,"INSERT OR REPLACE INTO sightings VALUES(?,?,?,?)");
+    sight.bind(1,id); sight.bind(2,job.pass); sight.bind(3,kind); sight.bind(4,file.oldEnough); sight.row();
+}
+} // namespace
+
+bool Storage::scanDue(const Settings& settings,time_t now) const {
+    ensure(ready());
+    for (auto& root:scanRoots(settings))
+        if (eligible(*state,root,ScanMode::Due,now)) return true;
+    return false;
+}
+
+void Storage::scan(const Settings& settings,ScanMode mode,int selected,ScanControl& control,time_t now) {
+    ensure(ready() && validate(settings).empty() && outsideMedia(settings,file) && outsideMedia(settings,backups),
+           L"Check saved locations before scanning.");
+    auto& db=*state;
+    const auto start=std::chrono::steady_clock::now();
+    auto seconds=[&] { return std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::steady_clock::now()-start).count(); };
+    std::vector<Job> jobs;
+    auto roots=scanRoots(settings);
+    ensure(selected>=-1 && selected<int(roots.size()),L"Select a configured folder.");
+    int maxWorkers=std::stoi(settings.values.at(L"scans"));
+    for (int index=0;index<int(roots.size());++index) {
+        auto& root=roots[index];
+        if ((selected>=0 && index!=selected) || !eligible(db,root,mode,now)) continue;
+        Job job;
+        job.root=root;
+        job.identity=locationIdentity(root.path);
+        const auto& identity=job.identity;
+        job.limit=maxWorkers;
+        if (identity.rfind(L"\\\\",0)==0 && identity.rfind(L"\\\\?\\",0)!=0) {
+            job.host=identity.substr(2,identity.find(L'\\',2)-2);
+            for (auto& host:settings.hosts)
+                if (!_wcsicmp(job.host.c_str(),host.at(L"host").c_str())) job.limit=std::stoi(host.at(L"scans"));
+        }
+        Text rules=identity+L"\n"+settings.values.at(L"temporary")+L"\n"+settings.values.at(L"stable")+
+                   L"\n"+settings.values.at(L"exclude")+L"\n"+root.exclude;
+        Transaction tx(db);
+        Query insert(db,"INSERT OR IGNORE INTO roots(role,path) VALUES(?,?)");
+        insert.bind(1,root.role()); insert.bind(2,root.path); insert.row();
+        Query get(db,"SELECT id,coalesce(volume,'') FROM roots WHERE role=? AND path=?");
+        get.bind(1,root.role()); get.bind(2,root.path); ensure(get.row());
+        job.id=get.number();
+        job.remapped=!get.text(1).empty() && get.text(1)!=identity;
+        Query previous(db,"SELECT pass,status,rules,full,scheduled FROM scans WHERE root=?");
+        previous.bind(1,job.id);
+        bool known=previous.row();
+        bool continuing=known && (previous.text(1)==L"Running" || previous.text(1)==L"Paused");
+        job.resumed=continuing && previous.text(2)==rules && mode!=ScanMode::Full;
+        job.full=mode==ScanMode::Full || (continuing && previous.number(3));
+        job.pass=(known?previous.number():0)+(job.resumed?0:1);
+        if (job.resumed) {
+            Query resume(db,"UPDATE scans SET status='Running' WHERE root=?");
+            resume.bind(1,job.id); resume.row();
+        } else {
+            Query clear(db,"DELETE FROM checkpoints WHERE root=?");
+            clear.bind(1,job.id); clear.row();
+            Query create(db,"INSERT OR REPLACE INTO scans(root,pass,status,rules,full,started,finished,retry,scheduled) "
+                            "VALUES(?,?,'Running',?,?,?,0,0,?)");
+            create.bind(1,job.id); create.bind(2,job.pass); create.bind(3,rules);
+            create.bind(4,job.full);
+            create.bind(5,now);
+            bool retry=known && (previous.text(1)==L"Offline" || previous.text(1)==L"Incomplete" || previous.text(1)==L"Location changed");
+            create.bind(6,mode==ScanMode::Due && (!retry || previous.number(4)));
+            create.row();
+        }
+        Query count(db,"SELECT count(*) FROM files WHERE root=? AND available=1");
+        count.bind(1,job.id); ensure(count.row()); control.expected+=count.number();
+        tx.commit();
+        jobs.push_back(job);
+    }
+    control.total=Id(jobs.size());
+    std::mutex writer;
+    auto stopped=[&] { return control.pause.load() || control.interrupt.load(); };
+    auto run=[&](const Job& job) {
+        const auto began=seconds();
+        Checkpoints checkpoints;
+        checkpoints.full=job.full;
+        if (job.resumed) {
+            std::lock_guard<std::mutex> lock(writer);
+            Query done(db,"SELECT path FROM checkpoints WHERE root=?");
+            done.bind(1,job.id);
+            while (done.row()) checkpoints.completed.insert(done.text());
+        }
+        std::vector<Observation> batch;
+        std::vector<Text> completed;
+        auto flush=[&] {
+            if (batch.empty() && completed.empty()) return;
+            std::lock_guard<std::mutex> lock(writer);
+            Transaction tx(db);
+            for (auto& item:batch) saveFile(db,job,item,now+seconds());
+            for (auto& path:completed) {
+                Query save(db,"INSERT OR IGNORE INTO checkpoints VALUES(?,?)");
+                save.bind(1,job.id); save.bind(2,path); save.row();
+            }
+            tx.commit();
+            batch.clear(); completed.clear();
+        };
+        checkpoints.finish=[&](const Text& path) {
+            completed.push_back(path);
+            if (completed.size()>=64) flush();
+        };
+        auto result=job.remapped?ScanResult{job.root.location,job.root.path,ScanState::Incomplete}:
+            discoverRoot(settings,job.root,[&](const ScanResult&,const Observation& item) {
+            batch.push_back(item);
+            ++control.examined;
+            if (batch.size()>=128) flush();
+        },stopped,checkpoints);
+        flush();
+        auto included=inclusionFilter(settings,job.root);
+        if (result.state==ScanState::Complete) {
+            std::error_code ec;
+            if (locationIdentity(job.root.path)!=job.identity || !fs::is_directory(job.root.path,ec)) {
+                result.state=ScanState::Incomplete;
+                result.firstError=ec?DWORD(ec.value()):ERROR_PATH_NOT_FOUND;
+                ++result.errors;
+            }
+        }
+        std::lock_guard<std::mutex> lock(writer);
+        Transaction tx(db);
+        bool canceled=result.state==ScanState::Canceled;
+        bool complete=result.state==ScanState::Complete;
+        Text status=canceled?(control.pause?L"Paused":L"Running"):complete?L"Complete":
+                    result.state==ScanState::Unavailable?L"Offline":L"Incomplete";
+        Id missing=0;
+        // Never infer absence from a partial traversal or a stale checkpoint.
+        if (complete) {
+            Query pin(db,"UPDATE roots SET volume=? WHERE id=? AND volume IS NULL");
+            pin.bind(1,job.identity); pin.bind(2,job.id); pin.row();
+        }
+        if (job.remapped) {
+            status=L"Location changed";
+            ++result.errors;
+        }
+        if (complete && !job.resumed) {
+            Query unseen(db,"SELECT f.id,f.path FROM files f JOIN sightings t ON f.id=t.file "
+                            "WHERE f.root=? AND f.available=1 AND t.pass<>?");
+            unseen.bind(1,job.id); unseen.bind(2,job.pass);
+            std::vector<Id> absent;
+            while (unseen.row()) if (included(unseen.text(1))) absent.push_back(unseen.number());
+            for (auto id:absent) {
+                Query mark(db,"UPDATE files SET available=0 WHERE id=?");
+                mark.bind(1,id); mark.row();
+                ++missing;
+            }
+        }
+        if (!canceled) {
+            Query clear(db,"DELETE FROM checkpoints WHERE root=?");
+            clear.bind(1,job.id); clear.row();
+        }
+        auto finished=now+seconds();
+        // Aggregate on the worker so resizing or paging Library never scans
+        // the entire inventory on the window thread.
+        Query counts(db,"SELECT count(*),sum(t.kind='New'),sum(t.kind='Modified'),sum(t.old_enough=0) "
+                        "FROM files f JOIN sightings t ON t.file=f.id WHERE f.root=? AND t.pass=?");
+        counts.bind(1,job.id); counts.bind(2,job.pass); ensure(counts.row());
+        Query end(db,"UPDATE scans SET status=?,finished=?,retry=?,errors=?,missing=?,elapsed=elapsed+?,"
+                     "examined=?,added=?,modified=?,waiting=? WHERE root=?");
+        end.bind(1,status); end.bind(2,finished);
+        end.bind(3,!complete && !canceled?finished+60*std::stoll(settings.values.at(L"retry")):0);
+        end.bind(4,Id(result.errors)); end.bind(5,missing); end.bind(6,seconds()-began);
+        for (int i=0;i<4;++i) end.bind(7+i,counts.number(i));
+        end.bind(11,job.id);
+        end.row();
+        if (!canceled) {
+            Text detail=job.root.role()+L" / "+status+L" / "+std::to_wstring(counts.number())+L" examined";
+            if (result.firstError) detail+=L" / Windows error "+std::to_wstring(result.firstError);
+            if (result.skippedLinks) detail+=L" / skipped links "+std::to_wstring(result.skippedLinks);
+            record(complete?Outcome::Completed:Outcome::Failed,L"Inventory scan",detail,finished);
+            ++control.completed;
+        }
+        tx.commit();
+    };
+
+    // Limit discovery workers globally and per server. Only the writer above
+    // touches SQLite while enumeration is in progress.
+    std::mutex queue;
+    std::map<Text,int> activeHosts;
+    auto worker=[&] {
+        SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED);
+        struct Reset { ~Reset(){SetThreadExecutionState(ES_CONTINUOUS);} } reset;
+        for (;;) {
+            Job job;
+            {
+                std::lock_guard<std::mutex> lock(queue);
+                auto it=std::find_if(jobs.begin(),jobs.end(),[&](const Job& j){return activeHosts[j.host]<j.limit;});
+                if (it==jobs.end()) return;
+                job=std::move(*it);
+                jobs.erase(it);
+                ++activeHosts[job.host];
+            }
+            run(job);
+            std::lock_guard<std::mutex> lock(queue);
+            --activeHosts[job.host];
+        }
+    };
+    std::vector<std::future<void>> pool;
+    auto workers=std::min<size_t>(jobs.size(),std::min(maxWorkers,32));
+    for (size_t i=1;i<workers;++i) pool.push_back(std::async(std::launch::async,worker));
+    worker();
+    for (auto& f:pool) f.get();
+}
+
 void Storage::remember(const Decision& item) {
     ensure(ready());
     put(*state,item);

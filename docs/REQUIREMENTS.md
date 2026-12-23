@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phase 2 storage, recovery and initial scan work authorized. Phase 3 and production access remain unauthorized.
+Status: Phase 2 storage, recovery, desktop scanning, persistent inventory, scheduling and resume authorized. Phase 3 and production access remain unauthorized.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
 
 ## 1. Purpose and scope
