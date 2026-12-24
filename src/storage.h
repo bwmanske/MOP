@@ -52,6 +52,7 @@ class Storage {
     void replace(const fs::path& source);
     void refreshAssessments();
     void reuseCopies();
+    void visitComparisons(const std::function<void(const Comparison&)>&) const;
 public:
     explicit Storage(const Settings&);
     ~Storage();
@@ -89,6 +90,7 @@ public:
     void recordProvider(bool tv,bool success);
     void updateTitles(const Settings&);
     std::vector<Comparison> comparisons(bool history=false,bool all=false) const;
+    Comparison comparisonAt(bool history,size_t& index,size_t& count) const;
     void reviewPair(const Comparison&,PairChoice);
     void analyze(const Settings&,Analysis&,bool fresh=false,const Sampler& sampler=sampleVideo);
     void remember(const Decision&);

@@ -309,3 +309,7 @@ Issue 8 is deferred to the future duplicate comparison phase. At that time, cons
 The user approved Phase 3 and its merge into main, authorized Phase 4 on a new feature branch from main and reserved Phase 5 for separate approval. Production access remains on hold.
 
 The working scope on `feature/phase-4` is read-only exact and visual duplicate detection, verified identification reuse for certain copies, comparison history and keeper preferences. This is an implementation assumption based on the approved comparison workflow. Synchronized playback, upgrade recommendations and changes to media remain deferred.
+
+### Phase 4 pre-merge corrections
+
+The user approved correcting all eight findings on the existing feature branch. Require independent timeline evidence for the highest visual band, suspend conflicting inherited labels, preserve revision-bound pair decisions through rebuilds, resume fresh work, retain evidence outside the analysis scope, resolve competing preferences, reject stale review submissions and allow review during analysis. Repeat synthetic validation before merge review. Merging and Phase 5 remain on hold.

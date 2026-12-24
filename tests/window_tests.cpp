@@ -329,6 +329,12 @@ void testScanUi(const fs::path& exe) {
     auto config=dir/L"MOP.settings";
     auto original=load(config);
     auto s=original;
+    // The test executable simulates a slow decoder without reading media.
+    for (Text name:{L"FFprobe",L"FFmpeg"}) {
+        auto tool=dir/(name+L".exe");
+        CHECK(fs::copy_file(executable(),tool));
+        s.values[name]=tool.wstring();
+    }
     auto source=dir/L"TestScan";
     CHECK(fs::create_directory(source));
     s.sources.front()[L"path"]=source.wstring();
@@ -442,6 +448,15 @@ void testScanUi(const fs::path& exe) {
         for (int i=0;i<250 && GetDlgItem(h,383);++i) Sleep(20);
         click(h,103);
         CHECK(controlText(h,484).find(L"SHA-256")!=Text::npos);
+        click(h,450);
+        Sleep(250);
+        CHECK(GetDlgItem(h,452) && GetDlgItem(h,484));
+        click(h,102);
+        CHECK(GetDlgItem(h,432));
+        click(h,101);
+        CHECK(GetDlgItem(h,471) && GetDlgItem(h,385));
+        click(h,103);
+        CHECK(GetDlgItem(h,452) && GetDlgItem(h,484));
         click(h,456);
         CHECK(!GetDlgItem(h,484));
         click(h,453);
@@ -449,16 +464,25 @@ void testScanUi(const fs::path& exe) {
         click(h,460);
         click(h,453);
         CHECK(GetDlgItem(h,456) && fs::file_size(copy)==9);
+        CHECK(GetDlgItem(h,452));
+        click(h,452);
+        for (int i=0;i<250 && !GetDlgItem(h,450);++i) Sleep(20);
+        CHECK(GetDlgItem(h,450));
         CHECK(fs::remove(copy));
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }
     CHECK(fs::last_write_time(film)==stamp && fs::file_size(film)==9);
     CHECK(!fs::exists(another) && fs::remove(film) && fs::remove(source));
+    CHECK(fs::remove(dir/L"FFprobe.exe") && fs::remove(dir/L"FFmpeg.exe"));
     save(config,original,true);
 }
 
 int wmain(int argc,wchar_t** argv) try {
+    if (argc>4 && Text(argv[1])==L"-v" && Text(argv[2])==L"error") {
+        Sleep(10000);
+        return 1;
+    }
     CHECK(argc==2 || argc==4);
     auto dir=fs::current_path()/(L"ui-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     CHECK(fs::create_directory(dir));

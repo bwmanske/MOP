@@ -1,6 +1,8 @@
 #include "storage.h"
 #include <chrono>
 #include <fstream>
+#include <future>
+#include <winsqlite/winsqlite3.h>
 #include <iostream>
 #include <stdexcept>
 using namespace mop;
@@ -22,6 +24,7 @@ Visual fixtureFrames(unsigned seed) {
         for (int k=0;k<planeSize;++k) v.frames.push_back(cells[k/36*4+k%12/3]);
         v.frames.append(2*planeSize,wchar_t(384));
     }
+    v.dense.assign(denseCount(v.milliseconds)*denseSize,384);
     return v;
 }
 void scores() {
@@ -33,6 +36,11 @@ void scores() {
         return visualPairs({a,b},{{a.digest,original},{b.digest,v}},defaults());
     };
     CHECK(compare(original).at(0).band==L"High confidence");
+    auto sparse=original; sparse.dense.clear();
+    CHECK(compare(sparse).at(0).score<99);
+    auto interrupted=original;
+    interrupted.dense.replace(20*denseSize,denseSize,denseSize,wchar_t(256));
+    CHECK(compare(interrupted).at(0).blocked && compare(interrupted).at(0).score<99);
     CHECK(compare(distinct).empty());
     auto color=original;
     for (int i=0;i<frameCount;++i)
@@ -123,6 +131,170 @@ void visual(const fs::path& root,bool external) {
         CHECK(calls==9 && db.comparisons(true).size()==1);
     }
 }
+void corrections(const fs::path& root) {
+    auto dir=root/L"groups";
+    CHECK(fs::create_directory(dir));
+    auto s=defaults();
+    s.values[L"data"]=(root/L"groups-db").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources.front()[L"path"]=dir.wstring();
+    Storage db(s); db.open();
+    auto scan=[&](int offset=0) {
+        ScanControl c;
+        db.scan(s,ScanMode::Full,-1,c,time(nullptr)+offset);
+    };
+    fixture(dir/L"Earlier.mp4","other"); scan();
+    fixture(dir/L"A.mp4","equal"); scan();
+    fixture(dir/L"B.mp4","equal"); scan();
+    auto old=db.comparisons().at(0);
+    db.identify(s,[](const Lookup&) {
+        Candidate c; c.provider=L"TMDB"; c.id=L"55"; c.title=L"Film"; c.complete=true;
+        return Matches{{c},{}};
+    },old.a.file);
+    db.decide(db.title(old.a.file,s),Choice::Confirm,0);
+    auto stale=[&](Comparison pair) {
+        bool rejected=false;
+        try { db.reviewPair(pair,PairChoice::KeepB); } catch(const StorageError&) { rejected=true; }
+        CHECK(rejected);
+    };
+    stale(old);
+    auto current=db.comparisons().at(0);
+    CHECK(current.b.inherited);
+    auto technical=current; technical.b.technical=L"obsolete"; stale(technical);
+    auto revision=current; ++revision.a.revision; stale(revision);
+    auto provider=current; provider.b.providerId=L"0"; stale(provider);
+    db.reviewPair(current,PairChoice::Distinct);
+    db.exportDecisions(root/L"saved-pairs.sqlite");
+    db.rebuild();
+    db.importDecisions(root/L"saved-pairs.sqlite",{});
+    s.values[L"exclude"]=L"Earlier.mp4";
+    scan();
+    CHECK(db.comparisons().empty());
+    auto restored=db.comparisons(true).at(0);
+    CHECK(restored.choice==L"Distinct" && restored.a.file!=old.a.file);
+    db.reviewPair(restored,PairChoice::Reset);
+    fs::rename(dir/L"B.mp4",dir/L"Program S01e03.mp4");
+    s.values[L"exclude"]=L"A.mp4";
+    scan(); scan(720);
+    auto episode=db.title(restored.a.path==current.b.path?restored.a.file:restored.b.file,s);
+    CHECK(episode.file && episode.evidence.tv() && !episode.inherited && episode.verified.empty());
+
+    for (auto name:{L"One.mp4",L"Two.mp4",L"Three.mp4"}) fixture(dir/name,"triple");
+    scan(900);
+    auto pairs=db.comparisons();
+    CHECK(pairs.size()==2);
+    for (auto& pair:pairs) db.reviewPair(pair,PairChoice::KeepB);
+    auto remaining=db.comparisons();
+    CHECK(remaining.size()==1 && remaining.front().runoff);
+    CHECK(db.summaries().at(0).duplicates==2);
+    db.reviewPair(remaining.front(),PairChoice::KeepA);
+    CHECK(db.comparisons().empty() && db.summaries().at(0).duplicates==2);
+    bool cycle=false;
+    for (auto& previous:db.comparisons(true)) if (previous.key()==pairs[0].key()) {
+        try { db.reviewPair(previous,PairChoice::KeepA); } catch (const StorageError&) { cycle=true; }
+    }
+    CHECK(cycle);
+    auto kept=remaining.front().a;
+    auto reversed=remaining.front();
+    std::swap(reversed.a,reversed.b);
+    CHECK(reversed.key()==remaining.front().key() && reversed.b.stamp()==kept.stamp());
+}
+
+void migrate(const fs::path& root) {
+    auto dir=root/L"legacy";
+    CHECK(fs::create_directory(dir));
+    auto s=defaults();
+    s.values[L"data"]=(root/L"legacy-db").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources.front()[L"path"]=dir.wstring();
+    fixture(dir/L"One.mp4","pair"); fixture(dir/L"Two.mp4","pair");
+    fs::path path;
+    Text preferred;
+    {
+        Storage db(s); db.open(); path=db.database();
+        ScanControl scan;
+        db.scan(s,ScanMode::Full,-1,scan);
+        auto pair=db.comparisons().at(0);
+        preferred=pair.b.stamp();
+        auto old=[](const Copy& c){return c.key+L"/"+std::to_wstring(c.file)+L"/"+std::to_wstring(c.revision);};
+        auto a=old(pair.a),b=old(pair.b);
+        db.remember({L"pair/"+std::min(a,b)+L"|"+std::max(a,b),L"Exact duplicate",{}, {},L"Prefer B"});
+    }
+    sqlite3* handle=nullptr;
+    CHECK(sqlite3_open(path.u8string().c_str(),&handle)==SQLITE_OK);
+    CHECK(sqlite3_exec(handle,"DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;",
+                       nullptr,nullptr,nullptr)==SQLITE_OK);
+    CHECK(sqlite3_close(handle)==SQLITE_OK);
+    Storage db(s); db.open();
+    auto migrated=db.comparisons(true).at(0);
+    CHECK(migrated.choice==L"Prefer B" && migrated.b.stamp()==preferred);
+    db.exportDecisions(root/L"legacy-export.sqlite");
+    db.rebuild();
+    db.importDecisions(root/L"legacy-export.sqlite",{});
+    s.values[L"exclude"]=fs::path(migrated.a.path).filename().wstring();
+    ScanControl first; db.scan(s,ScanMode::Full,-1,first);
+    s.values[L"exclude"]=L"";
+    ScanControl second; db.scan(s,ScanMode::Full,-1,second);
+    auto reversed=db.comparisons(true).at(0);
+    CHECK(reversed.choice==L"Prefer A" && reversed.a.stamp()==preferred);
+}
+
+void concurrent(const fs::path& root) {
+    auto dir=root/L"background";
+    CHECK(fs::create_directory(dir));
+    auto s=defaults();
+    s.values[L"data"]=(root/L"background-db").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources.front()[L"path"]=dir.wstring();
+    for (auto name:{L"First.mp4",L"Second.mp4"}) fixture(dir/name,"twins");
+    fixture(dir/L"Third.mp4","different");
+    int calls=0;
+    {
+        Storage db(s); db.open(); ScanControl scan;
+        db.scan(s,ScanMode::Full,-1,scan);
+        Analysis initial;
+        db.analyze(s,initial,false,[](auto&,auto&,auto&){return fixtureFrames(13);});
+        CHECK(db.comparisons().size()==2);
+        Analysis paused;
+        std::promise<void> decoding;
+        auto started=decoding.get_future();
+        auto worker=std::async(std::launch::async,[&]{
+            db.analyze(s,paused,true,[&](const Copy&,const Settings&,const Canceled& stop){
+                if (++calls==2) {
+                    decoding.set_value();
+                    for (int i=0;i<500 && !stop();++i) Sleep(10);
+                }
+                return fixtureFrames(13);
+            });
+        });
+        CHECK(started.wait_for(std::chrono::seconds(5))==std::future_status::ready);
+        CHECK(!db.summaries().empty() && db.nextTitle(0,false,{}));
+        auto pair=db.comparisons().at(0);
+        CHECK(!pair.score);
+        auto pending=db.comparisons().at(1);
+        CHECK(pending.pending && pending.blocked);
+        db.reviewPair(pair,PairChoice::KeepB);
+        CHECK(db.comparisons(true).at(0).choice==L"Prefer B");
+        CHECK(worker.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready);
+        paused.pause=true;
+        worker.get();
+        CHECK(paused.done==2);
+    }
+    {
+        Storage db(s); db.open(); Analysis resume;
+        calls=0;
+        db.analyze(s,resume,false,[&](auto&,auto&,auto&){++calls;return fixtureFrames(13);});
+        CHECK(calls==1);
+        auto visual=db.comparisons().at(0);
+        CHECK(visual.score>0);
+        db.reviewPair(visual,PairChoice::Distinct);
+        auto empty=s; empty.sources.clear();
+        db.titleSettings(empty); Analysis absent;
+        db.analyze(empty,absent);
+        db.titleSettings(s);
+        CHECK(db.comparisons(true).size()==2);
+    }
+}
 void exact(const fs::path& root) {
     auto dir=root/L"input";
     CHECK(fs::create_directories(dir));
@@ -202,6 +374,9 @@ int main(int argc,char** argv) try {
     CHECK(fs::create_directory(root));
     exact(root);
     scores();
+    corrections(root);
+    concurrent(root);
+    migrate(root);
     visual(root,argc==2 && std::string(argv[1])=="--generated");
     CHECK(root.parent_path()==fs::current_path() && root.filename().wstring().find(L"compare-")==0);
     fs::remove_all(root);

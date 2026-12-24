@@ -10,20 +10,22 @@ struct Copy {
     bool conflict=false,held=false,inherited=false;
     long long modified=0,changed=0;
     Text technical,root;
+    Text stamp() const;
+    bool unchanged(const Copy&) const;
 };
 struct Comparison {
     Copy a,b;
     Text band, evidence, choice;
     bool blocked=false;
     int score=0;
-    bool reordered=false;
+    bool reordered=false,runoff=false,confirmed=false,gap=false,pending=false;
     Text key() const;
 };
 enum class PairChoice { KeepA, KeepB, Distinct, Defer, Reset };
 Text copyConflict(const Copy&,const Copy&);
 struct Visual {
     long long milliseconds=0;
-    Text technical,frames;
+    Text technical,frames,dense{};
 };
 struct Analysis {
     std::atomic<bool> pause{false},yielded{false};
@@ -31,7 +33,11 @@ struct Analysis {
 };
 using Sampler=std::function<Visual(const Copy&,const Settings&,const Canceled&)>;
 Visual sampleVideo(const Copy&,const Settings&,const Canceled&);
+int denseCount(long long milliseconds);
+void checkContinuity(Comparison&,const Text&,const Text&,long long,long long,const Settings&);
+constexpr int denseSize=4*4*3;
+using DenseReader=std::function<Text(const Text&)>;
 std::vector<Comparison> visualPairs(const std::vector<Copy>&,const std::map<Text,Visual>&,
-                                    const Settings&,const Canceled& stop={});
+                                    const Settings&,const Canceled& stop={},const DenseReader& dense={});
 constexpr int frameCount=32, planeSize=12*12, frameSize=3*planeSize;
 }

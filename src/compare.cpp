@@ -4,12 +4,47 @@
 #include <cmath>
 
 namespace mop {
+Text Copy::stamp() const {
+    return digest+L"/"+physical+L"/"+std::to_wstring(bytes)+L"/"+std::to_wstring(modified);
+}
+bool Copy::unchanged(const Copy& other) const {
+    return changed==other.changed && file==other.file && revision==other.revision && stamp()==other.stamp() &&
+        path==other.path && role==other.role && key==other.key && verified==other.verified &&
+        provider==other.provider && providerId==other.providerId && inherited==other.inherited &&
+        conflict==other.conflict && held==other.held && technical==other.technical;
+}
 Text Comparison::key() const {
-    auto stamp=[](const Copy& c) {
-        return c.key+L"/"+std::to_wstring(c.file)+L"/"+std::to_wstring(c.revision);
-    };
-    auto x=stamp(a),y=stamp(b);
-    return L"pair/"+std::min(x,y)+L"|"+std::max(x,y);
+    auto x=a.stamp(),y=b.stamp();
+    return L"pair2/"+std::min(x,y)+L"|"+std::max(x,y);
+}
+
+int denseCount(long long milliseconds) {
+    return int(std::clamp((milliseconds+2999)/3000,128LL,4096LL));
+}
+
+// The initial 32 positions retrieve candidates. Only a separate timeline
+// check can qualify a visual result for the highest confidence band.
+void checkContinuity(Comparison& p,const Text& a,const Text& b,long long ta,long long tb,const Settings& s) {
+    int count=denseCount(ta);
+    bool complete=ta>0 && ta==tb && ta<=count*3000LL && a.size()==size_t(count*denseSize) && b.size()==a.size();
+    if (complete) for (int i=0;i<count;++i) {
+        for (int k=0;k<denseSize;k+=16) {
+            int error=0;
+            for (int j=i*denseSize+k;j<i*denseSize+k+16;++j) error+=std::abs(a[j]-b[j]);
+            if (error>16*6) {
+                p.gap=p.blocked=true;
+                p.evidence=L"Timeline differs near "+std::to_wstring((2*i+1)*ta/(2000*count))+L"s · "+p.evidence;
+                complete=false;
+                break;
+            }
+        }
+        if (!complete) break;
+    }
+    p.confirmed=complete && !p.blocked && p.score>=99;
+    const int high=std::stoi(s.values.at(L"high"));
+    if (!p.confirmed) p.score=std::min(p.score,high-1);
+    p.band=p.blocked?L"Review required":p.score>=high?L"High confidence":
+        p.score>=std::stoi(s.values.at(L"probable"))?L"Probable duplicate":L"Possible duplicate";
 }
 
 Text copyConflict(const Copy& a,const Copy& b) {
@@ -60,7 +95,7 @@ struct Sample {
     const Visual& v;
     Keys keys{};
 };
-void match(const Sample& a,const Sample& b,const Settings& s,std::vector<Comparison>& out) {
+void match(const Sample& a,const Sample& b,const Settings& s,std::vector<Comparison>& out,const DenseReader& dense) {
     auto shorter=std::min(a.v.milliseconds,b.v.milliseconds);
     auto delta=std::abs(a.v.milliseconds-b.v.milliseconds);
     if (shorter<=0 || delta>shorter/4) return;
@@ -108,19 +143,18 @@ void match(const Sample& a,const Sample& b,const Settings& s,std::vector<Compari
     auto conflict=copyConflict(p.a,p.b);
     if (order) conflict+=L" Scene order may differ";
     p.blocked=!conflict.empty();
-    p.band=p.blocked?L"Review required":score>=minimum(L"high")?L"High confidence":
-           score>=minimum(L"probable")?L"Probable duplicate":L"Possible duplicate";
-    p.evidence=std::to_wstring(score)+L"% · "+std::to_wstring(best)+L"/32 matched · runtime Δ "+
+    p.evidence=std::to_wstring(best)+L"/32 matched · runtime Δ "+
         std::to_wstring(delta)+L" ms · offset "+std::to_wstring(offset)+L" samples";
     p.evidence+=Text(L" · Opening ")+((mask&3)==3?L"matches":L"check")+
         L" · Ending "+((mask>>30)==3?L"matches":L"check")+L" · Examples A "+examples+
         L" · Unmatched A "+(gaps.empty()?L"none":gaps);
-    out.push_back(std::move(p));
+    checkContinuity(p,dense?dense(p.a.digest):a.v.dense,dense?dense(p.b.digest):b.v.dense,a.v.milliseconds,b.v.milliseconds,s);
+    if (p.score>=minimum(L"possible")) out.push_back(std::move(p));
 }
 }
 
 std::vector<Comparison> visualPairs(const std::vector<Copy>& copies,const std::map<Text,Visual>& cache,
-                                    const Settings& s,const Canceled& stop) {
+                                    const Settings& s,const Canceled& stop,const DenseReader& dense) {
     std::vector<Comparison> result;
     std::vector<Sample> samples;
     std::map<int,std::vector<size_t>> buckets;
@@ -155,7 +189,7 @@ std::vector<Comparison> visualPairs(const std::vector<Copy>& copies,const std::m
             }
         }
         for (auto [index,count]:votes) if (count>=2 && samples[index].copy.physical!=c.physical)
-            match(samples[index],item,s,result);
+            match(samples[index],item,s,result,dense);
         samples.push_back(item);
     }
     return result;

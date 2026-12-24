@@ -40,7 +40,7 @@ std::string capture(const Text& app,const Text& args,const Canceled& stop) {
     auto until=GetTickCount64()+3600000;
     for (;;) {
         DWORD bytes=0;
-        if ((stop && stop()) || GetTickCount64()>=until || out.size()>65536) {
+        if ((stop && stop()) || GetTickCount64()>=until || out.size()>262144) {
             TerminateProcess(proc.h,1);
             WaitForSingleObject(proc.h,5000);
             return {};
@@ -107,6 +107,15 @@ Visual sampleVideo(const Copy& copy,const Settings& settings,const Canceled& sto
         L" -frames:v 32 -threads 1 -f rawvideo pipe:1",stop);
     if (pixels.size()!=frameCount*frameSize || !current()) return {};
     for (unsigned char c:pixels) v.frames.push_back(wchar_t(256+c));
+    // A second pass has independent positions between the retrieval
+    // samples. A short decode can never supply high-confidence evidence.
+    if (stop && stop()) return {};
+    auto count=std::to_wstring(denseCount(v.milliseconds));
+    filter=L"fps="+count+L"000/"+std::to_wstring(v.milliseconds)+L":round=near,scale=4:4:flags=area,format=yuv444p";
+    auto dense=capture(ffmpeg,L"-nostdin -threads 1 -xerror"+input+L" -map 0:V:0 -an -sn -dn -vf "+filter+
+        L" -frames:v "+count+L" -threads 1 -f rawvideo pipe:1",stop);
+    if (!current()) return {};
+    for (unsigned char c:dense) v.dense.push_back(wchar_t(256+c));
     return v;
 }
 }

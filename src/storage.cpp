@@ -178,7 +178,16 @@ void installVisual(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=6) {
+void installReview(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE visual_pending(digest TEXT PRIMARY KEY,sampled INTEGER NOT NULL);
+        CREATE TABLE visual_check(a TEXT NOT NULL,b TEXT NOT NULL,proof INTEGER NOT NULL,
+            PRIMARY KEY(a,b),FOREIGN KEY(a,b) REFERENCES visual_match(a,b) ON DELETE CASCADE);
+        PRAGMA user_version=7;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=7) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -214,6 +223,7 @@ void initialize(Db& db,int version=6) {
     if (version>=4) installTitles(db);
     if (version>=5) installTitleContext(db);
     if (version>=6) installVisual(db);
+    if (version>=7) installReview(db);
     tx.commit();
 }
 
@@ -229,7 +239,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=6) {
+Schema referenceSchema(bool decisionsOnly,int version=7) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -243,12 +253,13 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto third=referenceSchema(false,3);
     static const auto fourth=referenceSchema(false,4);
     static const auto fifth=referenceSchema(false,5);
+    static const auto sixth=referenceSchema(false,6);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -313,6 +324,43 @@ void put(const Db& db,const Decision& d) {
     q.bind(1,d.key); q.bind(2,d.title); q.bind(3,d.provider); q.bind(4,d.providerId); q.bind(5,d.choice);
     q.row();
 }
+// Version 6 used inventory row numbers for pair decisions. Translate only
+// records still bound to both original physical revisions in that database.
+void upgradePairKeys(const Db& db) {
+    Query saved(db,"SELECT identity,title,choice FROM decisions WHERE identity GLOB 'pair/*'");
+    std::vector<Decision> previous;
+    while (saved.row()) previous.push_back({saved.text(),saved.text(1),{},{},saved.text(2)});
+    if (previous.empty()) return;
+    std::map<Text,Copy> known;
+    Query rows(db,"SELECT w.identity,w.file,w.revision,v.size,v.modified,v.digest,p.physical "
+                  "FROM title_work w JOIN revisions v ON v.id=w.revision JOIN file_state p ON p.file=w.file "
+                  "WHERE p.physical<>'' AND length(v.digest)=64");
+    while (rows.row()) {
+        Copy c;
+        c.file=rows.number(1); c.revision=rows.number(2); c.bytes=rows.number(3);
+        c.modified=rows.number(4); c.digest=rows.text(5); c.physical=rows.text(6);
+        auto key=rows.text()+L"/"+std::to_wstring(c.file)+L"/"+std::to_wstring(c.revision);
+        known.emplace(key,std::move(c));
+    }
+    for (auto d:previous) {
+        auto split=d.key.find(L'|');
+        if (split==Text::npos) continue;
+        auto a=known.find(d.key.substr(5,split-5)),b=known.find(d.key.substr(split+1));
+        if (a==known.end() || b==known.end()) continue;
+        Comparison pair;
+        pair.a=a->second; pair.b=b->second;
+        if (pair.a.file>pair.b.file) std::swap(pair.a,pair.b);
+        if (d.choice==L"Prefer A" || d.choice==L"Prefer B") {
+            d.providerId=d.choice==L"Prefer A"?pair.a.stamp():pair.b.stamp();
+            d.choice=L"Keeper";
+        }
+        Query drop(db,"DELETE FROM decisions WHERE identity=?");
+        drop.bind(1,d.key); drop.row();
+        d.key=pair.key();
+        put(db,d);
+    }
+}
+
 std::vector<Decision> readDecisions(const Db& db) {
     Query rows(db,"SELECT identity,title,provider,provider_id,choice FROM decisions ORDER BY identity");
     std::vector<Decision> out;
@@ -352,13 +400,15 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"6") {
+        if (version!=L"7") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
-            if (version!=L"4" && version!=L"5") installTitles(*this);
-            if (version!=L"5") installTitleContext(*this);
-            installVisual(*this);
+            if (version<L"4") installTitles(*this);
+            if (version<L"5") installTitleContext(*this);
+            if (version<L"6") installVisual(*this);
+            installReview(*this);
+            if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
         }
@@ -604,14 +654,14 @@ std::vector<ScanSummary> Storage::summaries() const {
         }
     // Count each extra independent copy once. Visual evidence cannot
     // establish how many bytes could be recovered.
-    for (const auto& pair:comparisons(false,true)) {
-        if (pair.blocked || pair.choice==L"Distinct") continue;
+    visitComparisons([&](const Comparison& pair) {
+        if (pair.blocked || pair.runoff || pair.choice==L"Distinct") return;
         auto& extra=pair.b;
         for (auto& s:result) if (s.role==extra.role && s.path==extra.root) {
             if (pair.score) ++s.visual;
             else { ++s.duplicates; s.recoverable+=extra.bytes; }
         }
-    }
+    });
     return result;
 }
 
@@ -1272,6 +1322,18 @@ void saveAssessment(const Db& db,const TitleReview& row) {
 }
 
 namespace {
+void setScope(const Db& db,const Settings& settings) {
+    db.exec("DELETE FROM title_scope");
+    for (auto& root:scanRoots(settings)) {
+        if (root.location==Location::Quarantine) continue;
+        Query add(db,"INSERT INTO title_scope VALUES(?,?,?)");
+        add.bind(1,root.role()); add.bind(2,root.path);
+        add.bind(3,settings.values.at(L"temporary")+L"\n"+settings.values.at(L"stable")+
+                   L"\n"+settings.values.at(L"exclude")+L"\n"+root.exclude);
+        add.row();
+    }
+}
+
 // Use the same completed, in-scope observations as Review. Hard links
 // are not independent physical copies and must not count towards savings.
 std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false) {
@@ -1303,9 +1365,11 @@ std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false) {
 }
 
 Text pairChoice(const Db& db,const Comparison& pair) {
-    Query q(db,"SELECT choice FROM decisions WHERE identity=?");
+    Query q(db,"SELECT choice,provider_id FROM decisions WHERE identity=?");
     q.bind(1,pair.key());
-    return q.row()?q.text():Text{};
+    if (!q.row()) return {};
+    if (q.text()==L"Keeper") return q.text(1)==pair.a.stamp()?L"Prefer A":L"Prefer B";
+    return q.text();
 }
 }
 
@@ -1352,12 +1416,32 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
     ensure(ready() && settings.sources==active.sources && settings.plex==active.plex &&
            fs::path(settings.values.at(L"data"))/L"MOP.sqlite"==file && validate(settings).empty(),
            L"Check saved locations and restart after changing the Data Folder.");
-    auto rows=copies(*state,false);
+    // Keep every decoder and checkpoint on its own SQLite connection.
+    // The desktop retains its own short read and decision transactions.
+    Db worker(file,true);
+    worker.exec("PRAGMA foreign_keys=ON");
+    worker.exec("CREATE TEMP TABLE title_scope(role TEXT,path TEXT,rules TEXT,PRIMARY KEY(role,path))");
+    setScope(worker,settings);
+    auto rows=copies(worker,false);
+    worker.exec("CREATE TEMP TABLE targets(digest TEXT PRIMARY KEY)");
+    {
+        Transaction tx(worker);
+        for (auto& c:rows) {
+            Query add(worker,"INSERT OR IGNORE INTO targets VALUES(?)");
+            add.bind(1,c.digest); add.row();
+        }
+        if (fresh) {
+            worker.exec("INSERT OR REPLACE INTO visual_pending SELECT digest,0 FROM targets");
+            worker.exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+        }
+        tx.commit();
+    }
     auto nextCheck=GetTickCount64()+15000;
     auto stop=[&] {
         if (GetTickCount64()>=nextCheck) {
             nextCheck=GetTickCount64()+15000;
-            if (scanDue(settings)) progress.yielded=true;
+            for (auto& root:scanRoots(settings))
+                if (eligible(worker,root,ScanMode::Due,time(nullptr))) progress.yielded=true;
         }
         return progress.pause || progress.yielded;
     };
@@ -1367,110 +1451,205 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
         if (stop()) return;
         if (!cache.count(c.digest)) {
             Visual v;
-            if (!fresh) {
-                Query q(*state,"SELECT runtime,technical,frames FROM visual_cache WHERE digest=? AND algorithm=1");
-                q.bind(1,c.digest);
+            {
+                Query q(worker,"SELECT runtime,technical,substr(frames,1,?2) FROM visual_cache WHERE digest=?1 "
+                               "AND algorithm=2 AND NOT EXISTS(SELECT 1 FROM visual_pending WHERE digest=?1 AND sampled=0)");
+                q.bind(1,c.digest); q.bind(2,frameCount*frameSize);
                 if (q.row()) v={q.number(),q.text(1),q.text(2)};
             }
             if (v.frames.size()!=frameCount*frameSize) {
                 v=sampler(c,settings,stop);
                 if (stop()) return;
-                Transaction tx(*state);
-                Query clear(*state,"DELETE FROM visual_match WHERE a=?1 OR b=?1");
-                clear.bind(1,c.digest); clear.row();
+                Transaction tx(worker);
                 if (v.frames.size()!=frameCount*frameSize || v.milliseconds<=0) {
-                    Query drop(*state,"DELETE FROM visual_cache WHERE digest=?");
+                    Query drop(worker,"DELETE FROM visual_cache WHERE digest=?");
                     drop.bind(1,c.digest); drop.row();
+                    Query clear(worker,"DELETE FROM visual_match WHERE a=?1 OR b=?1");
+                    clear.bind(1,c.digest); clear.row();
                     ++progress.failed;
+                    v={};
                 } else {
-                    Query save(*state,"INSERT OR REPLACE INTO visual_cache VALUES(?,1,?,?,?)");
+                    Query save(worker,"INSERT OR REPLACE INTO visual_cache VALUES(?,2,?,?,?)");
                     save.bind(1,c.digest); save.bind(2,v.milliseconds);
-                    save.bind(3,v.technical); save.bind(4,v.frames); save.row();
+                    save.bind(3,v.technical); save.bind(4,v.frames+v.dense); save.row();
+                    Text{}.swap(v.dense);
                 }
-                state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+                Query finish(worker,"UPDATE visual_pending SET sampled=1 WHERE digest=?");
+                finish.bind(1,c.digest); finish.row();
+                worker.exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
                 tx.commit();
             }
             if (v.milliseconds>0) cache.emplace(c.digest,std::move(v));
         }
         ++progress.done;
     }
-    // Store evidence independently of the user's display thresholds.
     auto policy=settings;
     policy.values[L"possible"]=L"0";
-    auto pairs=visualPairs(rows,cache,policy,stop);
+    policy.values[L"high"]=L"99";
+    auto readDense=[&](const Text& digest) {
+        Query q(worker,"SELECT substr(frames,?2) FROM visual_cache WHERE digest=?1 AND algorithm=2");
+        q.bind(1,digest); q.bind(2,frameCount*frameSize+1);
+        return q.row()?q.text():Text{};
+    };
+    auto pairs=visualPairs(rows,cache,policy,stop,readDense);
     if (stop()) return;
-    Transaction tx(*state);
-    state->exec("DELETE FROM visual_match");
+    Transaction tx(worker);
+    worker.exec("DELETE FROM visual_pending WHERE digest IN targets");
+    worker.exec("DELETE FROM visual_match WHERE a IN targets AND b IN targets");
     for (auto& p:pairs) {
         if (stop()) return;
-        Query save(*state,"INSERT INTO visual_match VALUES(?,?,?,?,?)");
+        Query save(worker,"INSERT INTO visual_match VALUES(?,?,?,?,?)");
         save.bind(1,p.a.digest); save.bind(2,p.b.digest); save.bind(3,p.score);
         save.bind(4,p.reordered); save.bind(5,p.evidence); save.row();
+        Query proof(worker,"INSERT INTO visual_check VALUES(?,?,?)");
+        proof.bind(1,p.a.digest); proof.bind(2,p.b.digest);
+        proof.bind(3,p.confirmed?1:p.gap?-1:0); proof.row();
     }
-    state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+    worker.exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
     tx.commit();
 }
 
-std::vector<Comparison> Storage::comparisons(bool history,bool all) const {
+void Storage::visitComparisons(const std::function<void(const Comparison&)>& visit) const {
     ensure(ready());
     auto rows=copies(*state,true,true);
-    std::map<Text,const Copy*> first;
-    std::vector<Comparison> result;
-    for (auto& c:rows) {
-        Query info(*state,"SELECT technical FROM visual_cache WHERE digest=? AND algorithm=1");
-        info.bind(1,c.digest);
-        if (info.row()) c.technical=info.text();
-        auto [it,inserted]=first.emplace(c.digest,&c);
-        if (inserted || it->second->physical==c.physical || it->second->bytes!=c.bytes) continue;
+    std::map<Text,const Copy*> first,byStamp;
+    std::map<Text,std::vector<const Copy*>> groups;
+    std::set<Text> displayed,defeated;
+    auto exact=[&](const Copy& a,const Copy& b,bool runoff) {
+        if (a.physical==b.physical || a.bytes!=b.bytes || a.digest!=b.digest) return;
         Comparison pair;
-        pair.a=*it->second; pair.b=c;
+        pair.a=a; pair.b=b;
+        if (pair.a.file>pair.b.file) std::swap(pair.a,pair.b);
+        if (!displayed.insert(pair.key()).second) return;
         auto conflict=copyConflict(pair.a,pair.b);
         pair.blocked=!conflict.empty();
-        pair.band=pair.blocked?L"Review required":L"Exact duplicate";
+        pair.band=pair.blocked?L"Review required":runoff?L"Choose final keeper":L"Exact duplicate";
+        pair.runoff=runoff;
         pair.evidence=L"Full SHA-256 match";
         if (pair.blocked) pair.evidence+=L" · "+conflict;
         pair.choice=pairChoice(*state,pair);
-        if (all || history==!pair.choice.empty()) result.push_back(std::move(pair));
+        if (!pair.blocked) {
+            if (pair.choice==L"Prefer A") defeated.insert(pair.b.stamp());
+            if (pair.choice==L"Prefer B") defeated.insert(pair.a.stamp());
+        }
+        visit(pair);
+    };
+    for (auto& c:rows) {
+        Query info(*state,"SELECT technical FROM visual_cache WHERE digest=? AND algorithm=2");
+        info.bind(1,c.digest);
+        if (info.row()) c.technical=info.text();
+        byStamp.emplace(c.stamp(),&c);
+        groups[c.digest].push_back(&c);
+        first.emplace(c.digest,&c);
+    }
+    // Replay previously reviewed edges even if discovery order changed.
+    Query saved(*state,"SELECT identity FROM decisions WHERE identity GLOB 'pair2/*'");
+    while (saved.row()) {
+        auto key=saved.text();
+        auto split=key.find(L'|');
+        if (split==Text::npos) continue;
+        auto x=byStamp.find(key.substr(6,split-6)),y=byStamp.find(key.substr(split+1));
+        if (x==byStamp.end() || y==byStamp.end()) continue;
+        auto& a=*x->second; auto& b=*y->second;
+        exact(a,b,first[a.digest]!=&a && first[a.digest]!=&b);
+    }
+    for (auto& [digest,group]:groups) {
+        if (group.size()<2) continue;
+        auto anchor=group.front();
+        for (size_t i=1;i<group.size();++i) exact(*anchor,*group[i],false);
+        if (!defeated.count(anchor->stamp())) continue;
+        const Copy* lead=nullptr;
+        for (auto c:group) if (!defeated.count(c->stamp())) {
+            if (!lead) lead=c;
+            else if (copyConflict(*lead,*c).empty()) exact(*lead,*c,true);
+        }
     }
     auto threshold=[&](const wchar_t* key){ return std::stoi(active.values.at(key)); };
-    Query hits(*state,"SELECT a,b,score,reordered,evidence FROM visual_match WHERE score>=? ORDER BY score DESC,a,b");
+    Query hits(*state,"SELECT m.a,m.b,m.score,m.reordered,m.evidence,coalesce(v.proof,0),"
+                     "EXISTS(SELECT 1 FROM visual_pending WHERE digest IN (m.a,m.b)) FROM visual_match m "
+                     "LEFT JOIN visual_check v ON m.a=v.a AND m.b=v.b WHERE m.score>=? ORDER BY m.score DESC,m.a,m.b");
     hits.bind(1,threshold(L"possible"));
     while (hits.row()) {
         auto a=first.find(hits.text()),b=first.find(hits.text(1));
         if (a==first.end() || b==first.end() || a->second->physical==b->second->physical) continue;
         Comparison p;
         p.a=*a->second; p.b=*b->second;
-        if (p.a.file>p.b.file) std::swap(p.a,p.b);
         p.score=int(hits.number(2)); p.reordered=hits.number(3)!=0;
         auto conflict=copyConflict(p.a,p.b);
         if (p.reordered) conflict+=L" Scene order may differ";
-        p.blocked=!conflict.empty();
+        p.pending=hits.number(6)!=0;
+        p.gap=hits.number(5)<0;
+        p.confirmed=!p.pending && hits.number(5)==1;
+        if (!p.confirmed) p.score=std::min(p.score,threshold(L"high")-1);
+        if (p.score<threshold(L"possible")) continue;
+        p.blocked=!conflict.empty() || p.gap || p.pending;
+        if (p.pending) conflict=L"Fresh analysis incomplete";
         p.band=p.blocked?L"Review required":p.score>=threshold(L"high")?L"High confidence":
                p.score>=threshold(L"probable")?L"Probable duplicate":L"Possible duplicate";
-        p.evidence=(p.blocked?conflict+L" · ":Text{})+hits.text(4);
+        auto evidence=hits.text(4);
+        if (auto percent=evidence.find(L"% · ");percent<4) evidence.erase(0,percent+4);
+        p.evidence=std::to_wstring(p.score)+L"% · "+(conflict.empty()?Text{}:conflict+L" · ")+evidence;
         p.choice=pairChoice(*state,p);
-        if (all || history==!p.choice.empty()) result.push_back(std::move(p));
+        visit(p);
     }
+}
+
+std::vector<Comparison> Storage::comparisons(bool history,bool all) const {
+    std::vector<Comparison> result;
+    visitComparisons([&](const Comparison& p) {
+        if (all || history==!p.choice.empty()) result.push_back(p);
+    });
     return result;
+}
+
+Comparison Storage::comparisonAt(bool history,size_t& index,size_t& count) const {
+    count=0;
+    Comparison selection;
+    visitComparisons([&](const Comparison& pair) {
+        if (history!=!pair.choice.empty()) return;
+        if (!count || count==index) selection=pair;
+        ++count;
+    });
+    if (index>=count) index=0;
+    return selection;
 }
 
 void Storage::reviewPair(const Comparison& reviewed,PairChoice choice) {
     ensure(ready());
     Transaction tx(*state);
-    auto rows=comparisons(!reviewed.choice.empty());
-    auto it=std::find_if(rows.begin(),rows.end(),[&](const Comparison& p) {
-        return p.key()==reviewed.key() && p.a.path==reviewed.a.path && p.b.path==reviewed.b.path &&
-               p.choice==reviewed.choice && p.band==reviewed.band && p.evidence==reviewed.evidence;
+    Comparison matched;
+    std::map<Text,std::vector<Text>> wins;
+    visitComparisons([&](const Comparison& p) {
+        if (p.key()==reviewed.key() && p.a.unchanged(reviewed.a) && p.b.unchanged(reviewed.b) &&
+               p.pending==reviewed.pending && p.confirmed==reviewed.confirmed && p.blocked==reviewed.blocked && p.score==reviewed.score && p.runoff==reviewed.runoff &&
+               p.choice==reviewed.choice && p.band==reviewed.band && p.evidence==reviewed.evidence) matched=p;
+        if (!p.blocked && p.a.digest==reviewed.a.digest && p.b.digest==reviewed.a.digest && p.key()!=reviewed.key()) {
+            if (p.choice==L"Prefer A") wins[p.a.stamp()].push_back(p.b.stamp());
+            if (p.choice==L"Prefer B") wins[p.b.stamp()].push_back(p.a.stamp());
+        }
     });
-    ensure(it!=rows.end(),L"These files or the comparison changed. Review again.");
+    ensure(matched.a.file,L"These files or the comparison changed. Review again.");
+    ensure(!matched.pending,L"Resume the fresh comparison before saving a decision.");
     bool keep=choice==PairChoice::KeepA || choice==PairChoice::KeepB;
-    ensure(!keep || !it->blocked,L"Resolve conflicting evidence first.");
+    ensure(!keep || !matched.blocked,L"Resolve conflicting evidence first.");
     Text action=choice==PairChoice::KeepA?L"Prefer A":choice==PairChoice::KeepB?L"Prefer B":
                 choice==PairChoice::Distinct?L"Distinct":choice==PairChoice::Defer?L"Deferred":L"Reset";
     if (choice==PairChoice::Reset) {
         Query drop(*state,"DELETE FROM decisions WHERE identity=?");
-        drop.bind(1,it->key()); drop.row();
-    } else put(*state,{it->key(),it->band,L"",L"",action});
+        drop.bind(1,matched.key()); drop.row();
+    } else if (keep) {
+        auto& preferred=choice==PairChoice::KeepA?matched.a:matched.b;
+        // Do not let a history edit produce a cycle with no possible keeper.
+        std::vector<Text> todo{choice==PairChoice::KeepA?matched.b.stamp():matched.a.stamp()};
+        std::set<Text> seen;
+        while (!todo.empty()) {
+            auto current=todo.back();
+            todo.pop_back();
+            ensure(current!=preferred.stamp(),L"Conflicting preferences. Return an earlier choice to review first.");
+            if (seen.insert(current).second) for (auto& next:wins[current]) todo.push_back(next);
+        }
+        put(*state,{matched.key(),matched.band,L"",preferred.stamp(),L"Keeper"});
+    } else put(*state,{matched.key(),matched.band,L"",L"",action});
     if (choice==PairChoice::Distinct || choice==PairChoice::Reset) reuseCopies();
     record(Outcome::Completed,L"Comparison review",action+L" · No file operation");
     tx.commit();
@@ -1524,6 +1703,12 @@ void Storage::updateTitles(const Settings& settings) {
                     // Leave the original decision intact for manual recovery.
                     changed=true;
                 }
+            }
+            if (changed || revised || previous!=key) {
+                // A derived label has no independent authority on a rename.
+                // Reuse only after checking the source in the current scope.
+                Query discard(db,"DELETE FROM decisions WHERE identity=? AND choice='Exact copy'");
+                discard.bind(1,previous); discard.row();
             }
             if (revised || changed || previous!=key) {
                 Query add(db,"INSERT OR REPLACE INTO title_work VALUES(?,?,?,'','Pending','',?,'')");
@@ -1786,15 +1971,7 @@ void Storage::titleSettings(const Settings& settings) {
     if (sqlite3_get_autocommit(state->db)) tx=std::make_unique<Transaction>(*state);
     // Only expose a root when its latest scan used today's exclusions and
     // stability settings. No filesystem queries on the review thread.
-    state->exec("DELETE FROM title_scope");
-    for (auto& root:scanRoots(settings)) {
-        if (root.location==Location::Quarantine) continue;
-        Query add(*state,"INSERT INTO title_scope VALUES(?,?,?)");
-        add.bind(1,root.role()); add.bind(2,root.path);
-        add.bind(3,settings.values.at(L"temporary")+L"\n"+settings.values.at(L"stable")+
-                   L"\n"+settings.values.at(L"exclude")+L"\n"+root.exclude);
-        add.row();
-    }
+    setScope(*state,settings);
     active.sources=settings.sources;
     active.plex=settings.plex;
     for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable"})

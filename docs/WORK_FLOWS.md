@@ -100,9 +100,9 @@ For a proposed name such as `Café Harbor (2021).mkv`, compare the original with
 
 ## Screen 4. Compare copies
 
-**Phase 4 review.** In **Library**, scan the isolated test folders. Open **Compare** to see exact copies. Configure local FFmpeg and FFprobe paths and select **Analyze / resume** to add visual matches. **Pause analysis** saves completed work. **Analyze afresh** requests new samples. A skipped file needs investigation before drawing conclusions.
+**Phase 4 review.** In **Library**, scan the isolated test folders. Open **Compare** to see exact copies. Configure local FFmpeg and FFprobe paths and select **Analyze / resume** to add visual matches. **Pause analysis** saves completed work. **Analyze afresh** requests new samples. Use **Analyze / resume** after a pause or restart to finish that request. You can continue to use Library, review titles and decide completed pairs during analysis. A pair awaiting fresh evidence must finish before it can be decided. A skipped file needs investigation before drawing conclusions.
 
-Check the filenames, locations, sizes, title decisions and technical details on both sides. The evidence fields include matched samples, runtime differences and positions to check. Use **Prefer A**, **Prefer B**, **Mark distinct** or **Defer**. For conflicting evidence, resolve the conflict before choosing a preference. **Show decisions** and **Return to review** reopen a saved pair. All choices leave the media in place, including in live mode.
+Check the filenames, locations, sizes, title decisions and technical details on both sides. The evidence fields include matched samples, runtime differences and positions to check. Use **Prefer A**, **Prefer B**, **Mark distinct** or **Defer**. For conflicting evidence, resolve the conflict before choosing a preference. When more than one preferred copy remains, use **Choose final keeper** to resolve the remaining comparisons. **Show decisions** and **Return to review** reopen a saved pair. If an edit would create a circular preference, return the conflicting earlier decision to review first. All choices leave the media in place, including in live mode.
 
 The following approved target mockup includes future playback controls. The current implementation covers evidence and decisions.
 

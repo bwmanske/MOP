@@ -644,6 +644,7 @@ struct Window {
             std::to_wstring(elapsed*(total-done)/done)+L" s remaining";
         return result+L" · "+std::to_wstring(analyzing->failed.load())+L" skipped";
     }
+    bool canReview() const { return available() || (analyzing && storage && storage->ready()); }
     void comparePage() {
         const int x=202,width=w-232,span=(width-16)/2;
         auto read=[&](int id,int left,int y,int size,const Text& text) {
@@ -651,29 +652,31 @@ struct Window {
             SendMessageW(field,EM_SETREADONLY,TRUE,0);
         };
         label(x,62,310,L"Compare copies",Heading,Ink,43);
-        if (!available()) {
+        if (!canReview()) {
             read(489,x,132,width,analysisProgress());
-            if (analyzing) child(PauseVisual,L"Pause analysis",x,185,165,36);
             return;
         }
-        child(Analyze,L"Analyze / resume",w-405,68,186,36);
-        child(Reanalyze,L"Analyze afresh",w-206,68,176,36);
+        if (analyzing) {
+            read(489,x+222,70,width-392,analysisProgress());
+            child(PauseVisual,L"Pause analysis",w-192,68,162,36);
+        } else {
+            child(Analyze,L"Analyze / resume",w-405,68,186,36);
+            child(Reanalyze,L"Analyze afresh",w-206,68,176,36);
+        }
         child(ShowPairs,pairHistory?L"Show pending":L"Show decisions",x,122,170,35);
         child(PrevPair,L"Previous",w-273,122,114,35);
         child(NextPair,L"Next",w-144,122,114,35);
         try {
-            auto pairs=storage->comparisons(pairHistory);
-            if (pairIndex>=pairs.size()) pairIndex=0;
-            shown={};
-            if (pairs.empty()) {
+            size_t count=0;
+            shown=storage->comparisonAt(pairHistory,pairIndex,count);
+            if (!count) {
                 box(x,183,width,175);
                 label(x+18,205,width-36,pairHistory?L"No saved decisions for current pairs":L"No comparisons awaiting review",Bold);
                 label(x+18,250,width-36,L"Scan stable videos in Library for exact matches. Analyze adds visual evidence using FFprobe and FFmpeg.");
                 label(x+18,294,width-36,storageStatus,Body,Muted);
                 return;
             }
-            shown=pairs[pairIndex];
-            label(x+187,126,width-445,std::to_wstring(pairIndex+1)+L" of "+std::to_wstring(pairs.size())+
+            label(x+187,126,width-445,std::to_wstring(pairIndex+1)+L" of "+std::to_wstring(count)+
                 L"   ·   "+shown.band+L"   "+shown.choice,Bold);
             auto pane=[&](const Copy& c,int pos,int id,Text letter) {
                 box(pos,178,span,265);
@@ -688,6 +691,10 @@ struct Window {
             auto split=shown.evidence.find(L" · Opening");
             read(484,x,456,width,shown.evidence.substr(0,split));
             if (split!=Text::npos) read(485,x,494,width,shown.evidence.substr(split+3));
+            if (shown.pending) {
+                label(x,545,width,L"Fresh analysis incomplete. Resume to update these samples before deciding.",Bold);
+                return;
+            }
             if (!shown.blocked) {
                 child(KeepFirst,L"Prefer A",x,545,119,36);
                 child(KeepSecond,L"Prefer B",x+130,545,119,36);
@@ -695,14 +702,15 @@ struct Window {
             child(DistinctPair,L"Mark distinct",x+260,545,145,36);
             child(DeferPair,L"Defer",x+416,545,105,36);
             if (pairHistory) child(ResetPair,L"Return to review",x+532,545,175,36);
-            label(x,598,width,L"Preferences are saved for these revisions only. No files will be moved, changed or deleted.",Body,Muted);
+            label(x,598,width,analyzing?L"Showing completed comparisons. Analysis continues in the background.":L"Preferences are saved for these revisions only. No files will be moved, changed or deleted.",Body,Muted);
         } catch (const StorageError& e) { label(x,185,width,e.message); }
     }
     void compareAction(int id) {
         if (id==PauseVisual && analyzing) { analyzing->pause=true; return; }
-        if (!available()) return;
+        if (!canReview()) return;
         try {
             if (id==Analyze || id==Reanalyze) {
+                if (busy()) return;
                 for (auto name:{L"FFmpeg",L"FFprobe"})
                     if (toolStatus(saved.values.at(name),name)!=L"Available") {
                         warn(L"Check the FFmpeg and FFprobe paths in Settings before visual analysis."); return;
@@ -733,7 +741,7 @@ struct Window {
 
     void titlePage() {
         label(202,62,320,L"Identify titles",Heading,Ink,43);
-        if (!available()) {
+        if (!canReview()) {
             label(206,153,w-255,storageStatus,Bold);
             if (running==Identify) child(StopTitles,L"Stop lookups",206,207,160,36);
             return;
@@ -823,7 +831,7 @@ struct Window {
     }
     void titleAction(int id) {
         if (id==StopTitles) { stopTitles=true; return; }
-        if (!available()) return;
+        if (!canReview()) return;
         try {
             if (id==TitleSummary) { page=Review; filterIndex=0; resetTitle(0); }
             else if (id==SelectVideo && reviewed.file) {
@@ -842,6 +850,7 @@ struct Window {
                     if (reviewed.items[matchIndex].rejected==rejectedView) break;
                 }
             } else if (id==Identify || id==LookupTitle || id==TestMovie || id==TestTv || id==Poster || id==RefreshGroup) {
+                if (analyzing) { warn(L"Pause analysis before starting a provider request."); return; }
                 if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database() ||
                     !locationIssue(saved).empty()) { warn(L"Check saved locations and restart first."); return; }
                 auto target=id==LookupTitle?reviewed.file:0;
@@ -927,7 +936,7 @@ struct Window {
         }
         readOnly(471,progress(),202,223,w-231);
         box(202,268,w-231,317);
-        if (!available()) {
+        if (!canReview()) {
             label(218,290,w-267,scanning?L"Saving progress. Files remain unchanged.":storageStatus,Bold);
             return;
         }
