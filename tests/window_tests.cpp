@@ -434,6 +434,22 @@ void testScanUi(const fs::path& exe) {
         click(h,427);
         click(h,428);
         CHECK(controlText(h,433).find(L"Deferred")!=Text::npos);
+        auto copy=source/L"Copy.mkv";
+        CHECK(fs::copy_file(film,copy));
+        fs::last_write_time(copy,stamp);
+        click(h,101);
+        click(h,381);
+        for (int i=0;i<250 && GetDlgItem(h,383);++i) Sleep(20);
+        click(h,103);
+        CHECK(controlText(h,484).find(L"SHA-256")!=Text::npos);
+        click(h,456);
+        CHECK(!GetDlgItem(h,484));
+        click(h,453);
+        CHECK(GetDlgItem(h,484) && GetDlgItem(h,460));
+        click(h,460);
+        click(h,453);
+        CHECK(GetDlgItem(h,456) && fs::file_size(copy)==9);
+        CHECK(fs::remove(copy));
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }

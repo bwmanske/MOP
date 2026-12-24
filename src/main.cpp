@@ -28,6 +28,8 @@ enum Command {
     RejectTitle, DeferTitle, FilterTitle, StopTitles, SearchTitle, TitlePath, TitleStatus,
     MatchName, MatchReason, Synopsis, ShowRejected, SeriesTitles, Poster, TitleSummary, TestMovie, TestTv,
     SelectVideo, RefreshGroup, ClearGroup, Rescore,
+    Analyze=450, Reanalyze, PauseVisual, ShowPairs, PrevPair, NextPair,
+    KeepFirst, KeepSecond, DistinctPair, DeferPair, ResetPair,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -385,6 +387,7 @@ struct Window {
         switch (id) {
         case Identify: case LookupTitle: return L"Title identification";
         case Rescore: return L"Title confidence update";
+        case Analyze: case Reanalyze: return L"Visual comparison";
         case BackupDb: return L"Manual backup";
         case RestoreDb: return L"Database restore";
         case RebuildDb: return L"Database rebuild";
@@ -451,6 +454,8 @@ struct Window {
         if (!busy() || task.wait_for(std::chrono::seconds(0))!=std::future_status::ready ||
             !IsWindowEnabled(hwnd)) return;
         KillTimer(hwnd,4);
+        if (analyzing && analyzing->yielded && !analyzing->pause) queuedScan=Scheduled;
+        analyzing.reset();
         bool wasScan=bool(scanning);
         scanning.reset();
         bool success=false;
@@ -475,6 +480,18 @@ struct Window {
         }
         bool rebuilt=running==RebuildDb && success;
         running=0;
+        if (!closeAfterTask && queuedScan) {
+            int id=queuedScan;
+            queuedScan=0;
+            resumeAnalysis=true;
+            startScan(id);
+            if (scanning) return;
+            resumeAnalysis=false;
+        }
+        if (wasScan && resumeAnalysis && !closeAfterTask) {
+            resumeAnalysis=false;
+            if (success) { compareAction(Analyze); return; }
+        }
         if (rebuilt && ask(L"Import saved title corrections and identification decisions now? Conflicts require your approval."))
             storageAction(ReadDecisions);
         refresh();
@@ -550,6 +567,11 @@ struct Window {
     }
     void startScan(int id) {
         bool automatic=id==Scheduled;
+        if (analyzing && !automatic) {
+            queuedScan=id;
+            analyzing->pause=true;
+            return;
+        }
         if (!available()) {
             if (!automatic) warn(L"Wait for storage to become available.");
             return;
@@ -604,6 +626,111 @@ struct Window {
         reviewed={}; reviewed.file=id;
         searchTitle.clear(); matchIndex=0; rejectedView=false;
     }
+    bool pairHistory=false;
+    size_t pairIndex=0;
+    Comparison shown;
+    std::shared_ptr<Analysis> analyzing;
+    ULONGLONG analysisStarted=0;
+    int queuedScan=0;
+    bool resumeAnalysis=false;
+    Text analysisProgress() const {
+        if (!analyzing) return storageStatus;
+        auto done=analyzing->done.load(),total=analyzing->total.load();
+        auto elapsed=(GetTickCount64()-analysisStarted)/1000;
+        Text result=analyzing->pause?L"Pausing":L"Analyzing";
+        result+=L" · "+std::to_wstring(done)+L" complete · "+std::to_wstring(total-done)+
+            L" left · "+std::to_wstring(elapsed)+L" s elapsed";
+        if (elapsed && done) result+=L" · "+std::to_wstring(done*60LL/elapsed)+L"/min · ~"+
+            std::to_wstring(elapsed*(total-done)/done)+L" s remaining";
+        return result+L" · "+std::to_wstring(analyzing->failed.load())+L" skipped";
+    }
+    void comparePage() {
+        const int x=202,width=w-232,span=(width-16)/2;
+        auto read=[&](int id,int left,int y,int size,const Text& text) {
+            auto field=child(id,text,left,y,size,29,true);
+            SendMessageW(field,EM_SETREADONLY,TRUE,0);
+        };
+        label(x,62,310,L"Compare copies",Heading,Ink,43);
+        if (!available()) {
+            read(489,x,132,width,analysisProgress());
+            if (analyzing) child(PauseVisual,L"Pause analysis",x,185,165,36);
+            return;
+        }
+        child(Analyze,L"Analyze / resume",w-405,68,186,36);
+        child(Reanalyze,L"Analyze afresh",w-206,68,176,36);
+        child(ShowPairs,pairHistory?L"Show pending":L"Show decisions",x,122,170,35);
+        child(PrevPair,L"Previous",w-273,122,114,35);
+        child(NextPair,L"Next",w-144,122,114,35);
+        try {
+            auto pairs=storage->comparisons(pairHistory);
+            if (pairIndex>=pairs.size()) pairIndex=0;
+            shown={};
+            if (pairs.empty()) {
+                box(x,183,width,175);
+                label(x+18,205,width-36,pairHistory?L"No saved decisions for current pairs":L"No comparisons awaiting review",Bold);
+                label(x+18,250,width-36,L"Scan stable videos in Library for exact matches. Analyze adds visual evidence using FFprobe and FFmpeg.");
+                label(x+18,294,width-36,storageStatus,Body,Muted);
+                return;
+            }
+            shown=pairs[pairIndex];
+            label(x+187,126,width-445,std::to_wstring(pairIndex+1)+L" of "+std::to_wstring(pairs.size())+
+                L"   ·   "+shown.band+L"   "+shown.choice,Bold);
+            auto pane=[&](const Copy& c,int pos,int id,Text letter) {
+                box(pos,178,span,265);
+                label(pos+15,191,span-30,letter+L"   /   "+c.role+L"   ·   "+std::to_wstring(c.bytes)+L" bytes",Bold);
+                label(pos+15,232,span-30,fs::path(c.path).filename().wstring(),Bold);
+                read(id,pos+15,274,span-30,c.path);
+                label(pos+15,316,span-30,c.verified.empty()?L"No verified title":c.verified,Body,Muted);
+                read(id+1,pos+15,356,span-30,c.technical.empty()?L"Technical details unavailable":c.technical);
+                label(pos+15,398,span-30,L"SHA-256   "+c.digest.substr(0,20)+L"…",Body,Muted);
+            };
+            pane(shown.a,x,480,L"A"); pane(shown.b,x+span+16,482,L"B");
+            auto split=shown.evidence.find(L" · Opening");
+            read(484,x,456,width,shown.evidence.substr(0,split));
+            if (split!=Text::npos) read(485,x,494,width,shown.evidence.substr(split+3));
+            if (!shown.blocked) {
+                child(KeepFirst,L"Prefer A",x,545,119,36);
+                child(KeepSecond,L"Prefer B",x+130,545,119,36);
+            }
+            child(DistinctPair,L"Mark distinct",x+260,545,145,36);
+            child(DeferPair,L"Defer",x+416,545,105,36);
+            if (pairHistory) child(ResetPair,L"Return to review",x+532,545,175,36);
+            label(x,598,width,L"Preferences are saved for these revisions only. No files will be moved, changed or deleted.",Body,Muted);
+        } catch (const StorageError& e) { label(x,185,width,e.message); }
+    }
+    void compareAction(int id) {
+        if (id==PauseVisual && analyzing) { analyzing->pause=true; return; }
+        if (!available()) return;
+        try {
+            if (id==Analyze || id==Reanalyze) {
+                for (auto name:{L"FFmpeg",L"FFprobe"})
+                    if (toolStatus(saved.values.at(name),name)!=L"Available") {
+                        warn(L"Check the FFmpeg and FFprobe paths in Settings before visual analysis."); return;
+                    }
+                auto progress=std::make_shared<Analysis>();
+                task=std::async(std::launch::async,[db=storage.get(),s=saved,progress,id] {
+                    db->analyze(s,*progress,id==Reanalyze);
+                    return Text(progress->pause?L"Paused. ":L"Analysis finished. ")+
+                        std::to_wstring(progress->done.load())+L" checked · "+
+                        std::to_wstring(progress->failed.load())+L" skipped or unreadable";
+                });
+                analyzing=progress; analysisStarted=GetTickCount64();
+                running=id;
+                SetTimer(hwnd,4,200,nullptr);
+            } else if (id==ShowPairs) { pairHistory=!pairHistory; pairIndex=0; }
+            else if (id==PrevPair) { if (pairIndex) --pairIndex; }
+            else if (id==NextPair) ++pairIndex;
+            else if (shown.a.file) {
+                auto choice=id==KeepFirst?PairChoice::KeepA:id==KeepSecond?PairChoice::KeepB:
+                    id==DistinctPair?PairChoice::Distinct:id==DeferPair?PairChoice::Defer:PairChoice::Reset;
+                storage->reviewPair(shown,choice);
+                notice=L"Comparison decision saved";
+            }
+        } catch (const StorageError& e) { warn(e.message); }
+        catch (...) { warn(L"Could not start comparison. Check saved settings."); }
+        refresh();
+    }
+
     void titlePage() {
         label(202,62,320,L"Identify titles",Heading,Ink,43);
         if (!available()) {
@@ -645,6 +772,7 @@ struct Window {
             auto description=reviewed.status+L"   ·   "+(reviewed.verified.empty()?e.title:reviewed.verified)+
                 L"   "+e.year+L"   "+e.numbering()+L"   "+e.edition;
             if (!reviewed.verified.empty()) description+=L"   "+reviewed.provider+L" #"+reviewed.providerId;
+            if (reviewed.inherited) description=L"Exact copy   ·   "+description;
             if (reviewed.evidenceChanged) description=L"Review required   ·   Evidence changed   ·   "+description;
             read(TitleStatus,description,left,184,width);
             label(left,218,width,e.tv()?L"TheTVDB   /   Search series and optional year, or enter #series ID":
@@ -818,7 +946,8 @@ struct Window {
                             std::to_wstring(s.missing)+(s.missing==1?L" missing candidate":L" missing candidates")+
                             L"   ·   "+std::to_wstring(s.errors)+(s.errors==1?L" error":L" errors")+
                             (s.pending?L"   ·   "+std::to_wstring(s.pending)+L" pending":L"")+
-                            (s.unidentified?L"   ·   "+std::to_wstring(s.unidentified)+L" unidentified":L"");
+                            (s.unidentified?L"   ·   "+std::to_wstring(s.unidentified)+L" unidentified":L"")+
+                            copySummary(s);
                     label(218,y,w-268,root.role()+L"   /   "+root.path,Bold);
                     readOnly(472+i-inventoryOffset,state,218,y+27,w-268);
                     y+=66;
@@ -833,7 +962,7 @@ struct Window {
                     stats=s.status+L"   ·   "+std::to_wstring(s.examined)+L" examined   ·   "+
                         std::to_wstring(s.added)+L" new   ·   "+std::to_wstring(s.modified)+L" changed   ·   "+
                         std::to_wstring(s.missing)+L" missing candidates   ·   "+std::to_wstring(s.errors)+L" errors   ·   "+
-                        std::to_wstring(s.deferred)+L" waiting   ·   "+std::to_wstring(s.elapsed)+L" s";
+                        std::to_wstring(s.deferred)+L" waiting   ·   "+std::to_wstring(s.elapsed)+L" s"+copySummary(s);
                 readOnly(478,stats,218,279,w-268);
                 const wchar_t* names[]={L"Files",L"Missing",L"Errors",L"History",L"Details",L"Paths"};
                 int width=(w-273)/6;
@@ -867,6 +996,11 @@ struct Window {
             }
             child(TitleSummary,L"Identify titles",w-191,601,161,34);
         } catch (...) { label(218,310,w-268,L"Cannot load inventory. Check database integrity.",Bold,Warning); }
+    }
+    Text copySummary(const ScanSummary& s) const {
+        if (s.status!=L"Complete" || s.role==L"Quarantine") return {};
+        return L"   ·   "+std::to_wstring(s.duplicates)+L" exact extra copies   ·   "+
+            std::to_wstring(s.recoverable)+L" potential bytes   ·   "+std::to_wstring(s.visual)+L" visual pairs";
     }
     void scanCommand(int id) {
         int count=int(scanRoots(saved).size());
@@ -1195,6 +1329,7 @@ struct Window {
         else if (page==Overview) overview();
         else if (page==Library) library();
         else if (page==Review) titlePage();
+        else if (page==Compare) comparePage();
         else if (page==Activity) activity();
         else {
             label(208,79,w-250,nav[page-Overview],Heading,Ink,42);
@@ -1204,7 +1339,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 3   ·   Titles",Body,Muted);
+        label(w-200,h-33,185,L"Phase 4   ·   Compare",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -1368,7 +1503,7 @@ struct Window {
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
-            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 3 has no media operations.")) return false;
+            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 4 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
@@ -1501,6 +1636,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=Analyze && id<=ResetPair) { compareAction(id); return; }
         if (id>=Identify && id<=ClearGroup) { titleAction(id); return; }
         if (id>=FilesView && id<=FindPath) {
             if (id==FindPath) pathSearch=caption(GetDlgItem(hwnd,SearchTerm));
@@ -1675,6 +1811,8 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if (wp==4 && !self->building) {
             if (self->scanning && self->page==Library)
                 SetDlgItemTextW(hwnd,471,self->progress().c_str());
+            if (self->analyzing && self->page==Compare)
+                SetDlgItemTextW(hwnd,489,self->analysisProgress().c_str());
             self->pollStorage();
         }
         if (wp==5 && !self->building && IsWindowEnabled(hwnd)) {
@@ -1702,6 +1840,7 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if (self->busy()) {
             if (self->scanning) self->scanning->interrupt=true;
             self->stopTitles=true;
+            if (self->analyzing) self->analyzing->pause=true;
             self->closeAfterTask=true;
             return 0;
         }

@@ -1,8 +1,8 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1 and 2 approved and merged. Phase 3 authorized. Phase 4 and production access remain on hold.
+Status: Phases 1–3 approved and merged. Phase 4 authorized. Phase 5 and production access remain on hold.
 
-Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Duplicate comparison is deferred.
+Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 work begins with read-only duplicate comparison.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
 
 ## 1. Purpose and scope
@@ -210,7 +210,7 @@ Use these independently adjustable initial thresholds, subject to validation on 
 - Maintain a searchable history of previous filenames and locations for each active file independently of the 30-day activity log.
 - Reanalyze modified video files while preserving manually confirmed identification information.
 - Treat different content replacing a file at the same path as a new file. Do not inherit the former file's identification based on the path.
-- **Deferred to duplicate comparison (Phase 3 review issue 8).** When a new copy is a certain content match for a manually identified file, automatically apply that confirmed identification to the new copy. Track the physical copies separately.
+- **Identification reuse (Phase 3 review issue 8).** When a new copy is a certain content match for a manually identified file, automatically apply that confirmed identification to the new copy. Track the physical copies separately.
 - Outside Quarantine, automatically remove a missing file's database record once a successful scan of its accessible location confirms absence and any possible relocation has been resolved. Never infer removal from an offline location or incomplete scan. Section 11 governs Quarantine removals.
 - Allow the user to request reidentification or reanalysis for one file or a selected group. Preserve manual identifications until the user explicitly changes them.
 - Remember manually rejected identification candidates for the corresponding file and suppress repeat suggestions on later scans. Let the user view and reconsider those candidates.
@@ -562,4 +562,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 is authorized. Wait for explicit authorization before Phase 4.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 is authorized. Wait for explicit authorization before Phase 5.

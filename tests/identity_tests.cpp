@@ -263,7 +263,7 @@ void reviewRegressions() {
         std::ifstream exported(csv);
         std::string line;
         CHECK(std::getline(exported,line) && std::getline(exported,line));
-        CHECK(line.find(",Not analyzed,2,Not analyzed,0")!=std::string::npos);
+        CHECK(line.find(",0,2,0,0,0")!=std::string::npos);
         CHECK(db.nextTitle(0,false,L"Unidentified")==id);
         auto one=db.title(id,s); CHECK(one.items.empty());
         auto two=db.title(next,s),three=db.title(last,s);

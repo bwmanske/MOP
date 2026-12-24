@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 and production access remain on hold.
+**Phase**  Phases 1–3 are approved and merged. Phase 4 is authorized. Phase 5 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -122,11 +122,21 @@ Inventory and title lookup are separate actions. The worker checks the cache bef
 
 Schema 5 adds the observed path, parsed evidence, retry request, conflict flag and scoring settings for each review item. When a move changes title, edition, media type, season, episode numbers or episode names, clear stale candidates and flag existing manual decisions for review. Retain the identification for a move with unchanged evidence. Reassess affected rows when evidence, shared cache entries, imports or thresholds change. Keep unresolved manual searches separate from cached suggestions. Repeat the same search across restarts. An authoritative no-match withdraws the old suggestions. Deferring a lookup removes its pending retry.
 
-Review decisions use the existing export and conflict review mechanism. For an edited file on the same physical record, update the verified decision key to include the current stable digest so that a rebuilt inventory can recognize it. Rejections include the revision digest and provider record and remain visible after other searches. A replacement receives independent work. Confirmed decisions take precedence over later searches. Applying a series correction requires explicit approval for each eligible episode and revalidation before saving. Selected-file refresh validates file ID, path, revision and decision key before any requests. Reuse of a decision on a separate identical copy is deferred to duplicate comparison.
+Review decisions use the existing export and conflict review mechanism. For an edited file on the same physical record, update the verified decision key to include the current stable digest so that a rebuilt inventory can recognize it. Rejections include the revision digest and provider record and remain visible after other searches. A replacement receives independent work. Confirmed decisions take precedence over later searches. Applying a series correction requires explicit approval for each eligible episode and revalidation before saving. Selected-file refresh validates file ID, path, revision and decision key before any requests. The Phase 4 comparison step handles certain copies.
 
 The provisional evidence score uses 75 points for an exact title, 65 for a matching alternate or 35 for a different provider suggestion. Add 20 for matching years and 10 for confirmed aired numbering, capped at 100. A matching name and year are required for automatic acceptance. Ambiguity, contradictory dates and unresolved or conflicting episode evidence require review. These bands need calibration against independent representative examples before production use.
 
-### Product design and deferred comparison
+### Phase 4 implementation
+
+Compare uses stable, nonempty videos with a full SHA-256 and a physical identity from the current completed scan scope. Exclude hard links. Within each digest group compare the first inventory record to each additional copy. Keep all physical records. A manual identification can supply a derived label for a matching copy. Skip conflicting verified records, changed evidence, differences in edition or episode sequence, deferred and retrying titles, rejected matches and distinct pairs. Derived labels carry an Exact copy indicator. Recompute them from inventory on rebuild.
+
+Schema 6 stores analysis by digest and algorithm version, plus candidate scores and evidence. FFprobe reads stream details. FFmpeg decodes 32 evenly spaced 12 × 12 luminance and chroma samples. Check the physical record and file timestamps before and after decoding under a read lock. Each completed sample set is a separate checkpoint. Pausing interrupts the active decoder. Resume reuses completed work, including after restart. Give scheduled and requested scans priority and resume analysis after scanning. An explicit fresh pass bypasses cached samples.
+
+Retrieve candidates by shared visual patterns in the body of the video or by title, then check duration. Bound common-pattern buckets and compare one representative per digest. Test offsets up to four sample positions in each direction. Discount flat frames, require varied scenes in both middle quarters and compare color as well as luminance. Score the matched fraction with an error penalty. Cap shifted or materially different runtimes below the default high band. Suspected reordering and conflicting identification, edition or episode clues block preferred-copy selection. Sparse samples can miss short edits and offsets between samples. Scores are provisional. Representative calibration remains outstanding.
+
+Save preferences, deferrals and distinct decisions against the two physical revisions. Revalidate before saving. Return a decision to pending through Show decisions. Summaries attribute each additional exact copy to its folder in inventory order. Potential storage counts unblocked extra exact copies excluding distinct decisions. Visual pairs are reported separately. No choice or estimate authorizes a file operation.
+
+### Product design and further comparison work
 
 **Initial discovery.** Stream relative names, sizes and last-write timestamps from configured Source, Plex and Quarantine roots without reading file contents. Exclude temporary work, apply global and local rules, skip reparse points and distinguish incomplete, canceled and unavailable roots. Age alone does not prove download completion. No observation or absence authorizes a filesystem change.
 

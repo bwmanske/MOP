@@ -47,3 +47,7 @@
 !/src/identity.cpp
 !/src/provider.cpp
 !/tests/identity_tests.cpp
+!/src/compare.h
+!/src/compare.cpp
+!/src/sampling.cpp
+!/tests/compare_tests.cpp

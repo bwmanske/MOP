@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 3 implementation
+## Current phase: Phase 4 implementation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,9 +9,9 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1 and 2 are approved and merged. Phase 3 is authorized on `feature/phase-3`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 4 without explicit user authorization.
+Phases 1–3 are approved and merged. Phase 4 is authorized on `feature/phase-4`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 5 without explicit user authorization.
 
-Phase 3 covers movie and TV identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, individual review and preservation of corrections. Duplicate comparison is deferred. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
+The working scope for Phase 4 is read-only duplicate analysis, identification reuse for exact copies and persistent comparison review. Synchronized playback and media operations remain outside this implementation. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

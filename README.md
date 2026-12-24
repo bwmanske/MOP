@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1 and 2 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging and read-only inventory scanning. Phase 3 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–3 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning and title identification. Phase 4 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -70,7 +70,13 @@ Use an isolated Data Folder and synthetic Source, Plex and Quarantine folders. O
 
 Use `tmdb#123` or `tvdb#123` to choose the provider explicitly when the inferred media type is incorrect. Confirm the returned match to save a correction. TheTVDB series lookup alone cannot verify missing episode numbers.
 
-Confidence scores are provisional. Production acceptance still requires representative validation. Duplicate comparison remains deferred. Keep the database, backups, exports and test artifacts private.
+Confidence scores are provisional. Production acceptance still requires representative validation. Keep the database, backups, exports and test artifacts private.
+
+## Review Phase 4
+
+Use isolated synthetic videos only. Scan stable files in **Library**, then open **Compare**. Exact copies appear without running external tools. Configure local FFmpeg and FFprobe executables in Settings for **Analyze / resume**. Choose **Analyze afresh** to bypass cached samples. Compare the paths, technical details and timeline evidence before recording a preference. **Show decisions** lets you reopen a review. No comparison changes media.
+
+The comparison suite uses simulated frames by default. For the optional decoder check, prepare three silent synthetic videos in a `generated` directory under the isolated build folder. Use `First.mp4` and `Unrelated.mkv` for different encodes of the same high-variation footage, and `Negative.mp4` for independent footage. Run `Release\compare_tests.exe --generated` from that build folder with both tools available.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

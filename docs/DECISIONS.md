@@ -303,3 +303,9 @@ The user approved movie and TV episode identification, TMDB and TheTVDB integrat
 The user approved corrections 1–7. Invalidate outdated episode evidence, retain the exact failed request, recover verified decisions after file edits, withdraw unavailable matches, keep filters and counts consistent, preserve rejection history across searches and allow selected-file refresh.
 
 Issue 8 is deferred to the future duplicate comparison phase. At that time, consider a confirmed identification for reuse on a separate copy only when the content match is certain. Preserve separate physical records. This decision does not authorize duplicate comparison, Phase 4 or a merge.
+
+## Phase 4 authorization
+
+The user approved Phase 3 and its merge into main, authorized Phase 4 on a new feature branch from main and reserved Phase 5 for separate approval. Production access remains on hold.
+
+The working scope on `feature/phase-4` is read-only exact and visual duplicate detection, verified identification reuse for certain copies, comparison history and keeper preferences. This is an implementation assumption based on the approved comparison workflow. Synchronized playback, upgrade recommendations and changes to media remain deferred.

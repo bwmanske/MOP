@@ -49,14 +49,22 @@ int main() try {
         db.open();
         db.remember(decision);
     }
+    auto fifth=[&] { query(dbFile,"DROP TABLE visual_match;DROP TABLE visual_cache;PRAGMA user_version=5;"); };
+    fifth();
+    {
+        Storage prior(s);
+        prior.open();
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==6);
+    }
     auto fourth=[&] {
+        fifth();
         query(dbFile,"DROP TABLE title_context;DROP INDEX title_lookup;PRAGMA user_version=4;");
     };
     fourth();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==5);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==6);
     }
     auto previous=[&] {
         fourth();
@@ -67,7 +75,7 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==5);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==6);
     }
     previous();
     // Upgrade a previous scan database with a real decision still present.
@@ -77,7 +85,7 @@ int main() try {
         Storage prior(s);
         prior.open();
         CHECK(prior.decisions().at(0)==decision);
-        CHECK(query(dbFile,"PRAGMA user_version")==5);
+        CHECK(query(dbFile,"PRAGMA user_version")==6);
     }
     // Recreate the exact version 1 structure, including the existing decision.
     previous();
@@ -102,7 +110,7 @@ int main() try {
         CHECK(retry.total==1 && summary(db,L"Plex").status==L"Complete");
         CHECK(!db.scanDue(s,now+600));
     }
-    CHECK(query(dbFile,"PRAGMA user_version")==5);
+    CHECK(query(dbFile,"PRAGMA user_version")==6);
     {
         Storage db(s);
         db.open();

@@ -1,0 +1,37 @@
+#pragma once
+#include "identity.h"
+#include "scan.h"
+#include <atomic>
+
+namespace mop {
+struct Copy {
+    long long file=0, revision=0, bytes=0;
+    Text path, role, digest, physical, key, verified, provider, providerId;
+    bool conflict=false,held=false,inherited=false;
+    long long modified=0,changed=0;
+    Text technical,root;
+};
+struct Comparison {
+    Copy a,b;
+    Text band, evidence, choice;
+    bool blocked=false;
+    int score=0;
+    bool reordered=false;
+    Text key() const;
+};
+enum class PairChoice { KeepA, KeepB, Distinct, Defer, Reset };
+Text copyConflict(const Copy&,const Copy&);
+struct Visual {
+    long long milliseconds=0;
+    Text technical,frames;
+};
+struct Analysis {
+    std::atomic<bool> pause{false},yielded{false};
+    std::atomic<int> total{0},done{0},failed{0};
+};
+using Sampler=std::function<Visual(const Copy&,const Settings&,const Canceled&)>;
+Visual sampleVideo(const Copy&,const Settings&,const Canceled&);
+std::vector<Comparison> visualPairs(const std::vector<Copy>&,const std::map<Text,Visual>&,
+                                    const Settings&,const Canceled& stop={});
+constexpr int frameCount=32, planeSize=12*12, frameSize=3*planeSize;
+}

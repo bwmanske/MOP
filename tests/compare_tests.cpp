@@ -1,0 +1,210 @@
+#include "storage.h"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+using namespace mop;
+#define CHECK(x) do { if (!(x)) throw std::runtime_error("Failed line "+std::to_string(__LINE__)); } while(false)
+
+namespace {
+void fixture(const fs::path& path,const char* payload) {
+    std::ofstream(path,std::ios::binary)<<payload;
+    fs::last_write_time(path,fs::file_time_type::clock::now()-std::chrono::hours(2));
+}
+Visual fixtureFrames(unsigned seed) {
+    Visual v{32000,L"Synthetic",{}};
+    for (int i=0;i<frameCount;++i) {
+        wchar_t cells[16];
+        for (auto& cell:cells) {
+            seed=1664525*seed+1013904223;
+            cell=wchar_t(256+(seed>>24));
+        }
+        for (int k=0;k<planeSize;++k) v.frames.push_back(cells[k/36*4+k%12/3]);
+        v.frames.append(2*planeSize,wchar_t(384));
+    }
+    return v;
+}
+void scores() {
+    Copy a,b;
+    a.path=L"One.mp4"; b.path=L"Mislabeled.mkv";
+    a.digest=a.physical=L"a"; b.digest=b.physical=L"b";
+    auto original=fixtureFrames(5), distinct=fixtureFrames(9);
+    auto compare=[&](Visual v) {
+        return visualPairs({a,b},{{a.digest,original},{b.digest,v}},defaults());
+    };
+    CHECK(compare(original).at(0).band==L"High confidence");
+    CHECK(compare(distinct).empty());
+    auto color=original;
+    for (int i=0;i<frameCount;++i)
+        color.frames.replace(i*frameSize+planeSize,planeSize,planeSize,wchar_t(414));
+    CHECK(compare(color).empty());
+    auto intro=distinct;
+    intro.frames.replace(0,8*frameSize,original.frames,0,8*frameSize);
+    CHECK(compare(intro).empty());
+    auto edit=original;
+    edit.frames.replace(0,frameSize,distinct.frames,0,frameSize);
+    CHECK(compare(edit).at(0).band==L"Probable duplicate");
+    edit.frames.replace(0,3*frameSize,distinct.frames,0,3*frameSize);
+    CHECK(compare(edit).at(0).band==L"Possible duplicate");
+    auto stricter=defaults();
+    stricter.values[L"possible"]=L"94";
+    CHECK(visualPairs({a,b},{{a.digest,original},{b.digest,edit}},stricter).empty());
+    auto longer=original;
+    longer.milliseconds+=1500;
+    CHECK(compare(longer).at(0).band==L"Probable duplicate");
+    auto shifted=original;
+    shifted.frames=distinct.frames.substr(0,frameSize)+original.frames.substr(0,31*frameSize);
+    CHECK(compare(shifted).at(0).evidence.find(L"offset 1 samples")!=Text::npos);
+    auto order=original;
+    std::swap_ranges(order.frames.begin()+7*frameSize,order.frames.begin()+8*frameSize,
+                     order.frames.begin()+20*frameSize);
+    CHECK(compare(order).at(0).blocked);
+    b.path=L"Colorized - One.mkv";
+    CHECK(compare(original).at(0).blocked);
+    b.path=L"Series S01e02.mkv"; a.path=L"Series S01e01.mkv";
+    CHECK(compare(original).at(0).blocked);
+    original.frames.assign(frameCount*frameSize,256);
+    CHECK(compare(original).empty());
+}
+void visual(const fs::path& root,bool external) {
+    auto dir=root/L"clips";
+    CHECK(fs::create_directories(dir));
+    auto s=defaults(external);
+    s.values[L"data"]=(root/L"visual-db").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources.front()[L"path"]=dir.wstring();
+    for (auto name:{L"First.mp4",L"Unrelated.mkv",L"Negative.mp4"}) {
+        if (external) {
+            CHECK(fs::copy_file(fs::current_path()/L"generated"/name,dir/name));
+            fs::last_write_time(dir/name,fs::file_time_type::clock::now()-std::chrono::hours(2));
+        } else fixture(dir/name,fs::path(name).string().c_str());
+    }
+    int calls=0;
+    Sampler sample=[&](const Copy& c,const Settings& settings,const Canceled& cancel) {
+        ++calls;
+        return external?sampleVideo(c,settings,cancel):fixtureFrames(c.path.find(L"Negative")!=Text::npos?7:5);
+    };
+    {
+        Storage db(s); db.open();ScanControl scan;
+        db.scan(s,ScanMode::Full,-1,scan);
+        CHECK(db.comparisons().empty());
+        Analysis partial;
+        db.analyze(s,partial,false,[&](const Copy& c,const Settings& settings,const Canceled& cancel) {
+            if (calls==1) { partial.pause=true; return Visual{}; }
+            return sample(c,settings,cancel);
+        });
+        CHECK(partial.done==1 && partial.failed==0);
+    }
+    {
+        Storage db(s); db.open();
+        Analysis resumed;
+        db.analyze(s,resumed,false,sample);
+        CHECK(calls==3 && resumed.failed==0 && resumed.done==3);
+        auto pairs=db.comparisons();
+        CHECK(pairs.size()==1 && !pairs.front().blocked && pairs.front().score>=85);
+        CHECK(db.summaries().at(0).visual==1 && db.summaries().at(0).recoverable==0);
+        CHECK(pairs.front().a.path.find(L"Negative")==Text::npos && pairs.front().b.path.find(L"Negative")==Text::npos);
+        std::wcout<<pairs.front().band<<L" "<<pairs.front().score<<L"% / 1 positive, 2 negatives\n";
+        db.reviewPair(pairs.front(),PairChoice::Distinct);
+        db.backup(root/L"visual.sqlite");
+        Analysis cached;
+        db.analyze(s,cached,false,sample);
+        CHECK(calls==3 && db.comparisons().empty() && db.comparisons(true).size()==1);
+        Analysis refresh;
+        db.analyze(s,refresh,true,sample);
+        CHECK(calls==6 && db.comparisons().empty());
+        db.restore(root/L"visual.sqlite");
+        CHECK(db.comparisons(true).size()==1);
+        Analysis failed;
+        db.analyze(s,failed,true,[](const Copy&,const Settings&,const Canceled&){return Visual{};});
+        CHECK(failed.failed==3 && db.comparisons().empty() && db.comparisons(true).empty());
+        Analysis retry;
+        db.analyze(s,retry,false,sample);
+        CHECK(calls==9 && db.comparisons(true).size()==1);
+    }
+}
+void exact(const fs::path& root) {
+    auto dir=root/L"input";
+    CHECK(fs::create_directories(dir));
+    auto s=defaults();
+    s.values[L"data"]=(root/L"db").wstring();
+    s.sources.push_back(rootDefaults(true));
+    s.sources.front()[L"path"]=dir.wstring();
+    auto film=dir/L"Harbor (2020).mp4",other=dir/L"Other name.mkv";
+    fixture(film,"independent synthetic copy");
+    auto scan=[&](Storage& db,int offset=0) {
+        ScanControl control;
+        db.scan(s,ScanMode::Full,-1,control,time(nullptr)+offset);
+    };
+    Comparison old;
+    {
+        Storage db(s); db.open(); scan(db);
+        CHECK(db.comparisons().empty());
+        auto id=db.nextTitle(0,false,{});
+        db.identify(s,[](const Lookup&){
+            Candidate film; film.title=L"Harbor"; film.year=L"2020";
+            film.provider=L"TMDB"; film.id=L"91"; film.complete=true;
+            return Matches{{film},{}};
+        });
+        db.decide(db.title(id,s),Choice::Confirm,0);
+        fixture(other,"independent synthetic copy");
+        fixture(dir/L"Harbor (2020).mkv","different bytes");
+        scan(db);
+        auto pairs=db.comparisons();
+        CHECK(pairs.size()==1 && !pairs.front().blocked);
+        old=pairs.front();
+        CHECK(db.summaries().at(0).duplicates==1 && db.summaries().at(0).recoverable==old.b.bytes);
+        CHECK(old.a.file==id && old.b.file!=id && old.a.digest==old.b.digest);
+        CHECK(db.title(old.b.file,s).verified==L"Harbor" && db.title(old.b.file,s).inherited);
+        CHECK(!db.title(old.a.file,s).inherited);
+        db.reviewPair(old,PairChoice::KeepB);
+        CHECK(db.comparisons().empty());
+        CHECK(db.comparisons(true).front().choice==L"Prefer B");
+        bool stale=false;
+        try { db.reviewPair(old,PairChoice::Distinct); } catch(const StorageError&) {stale=true;}
+        CHECK(stale);
+    }
+    {
+        Storage db(s); db.open(); scan(db);
+        auto saved=db.comparisons(true).at(0);
+        db.reviewPair(saved,PairChoice::Distinct);
+        CHECK(db.title(old.b.file,s).verified.empty());
+        CHECK(db.title(old.a.file,s).verified==L"Harbor");
+        CHECK(db.summaries().at(0).duplicates==0);
+        CHECK(!db.title(old.b.file,s).inherited);
+        scan(db);
+        CHECK(db.comparisons().empty() && db.comparisons(true).at(0).choice==L"Distinct");
+        db.reviewPair(db.comparisons(true).at(0),PairChoice::Reset);
+        CHECK(db.title(old.b.file,s).verified==L"Harbor");
+        auto movie=dir/L"Colorized - Harbor (2020).mkv";
+        fixture(movie,"independent synthetic copy");
+        scan(db);
+        CHECK(db.comparisons().size()==2);
+        auto conflict=db.comparisons().back();
+        CHECK(conflict.blocked && db.title(conflict.b.file,s).verified.empty());
+        bool blocked=false;
+        try { db.reviewPair(conflict,PairChoice::KeepA); } catch(const StorageError&) {blocked=true;}
+        CHECK(blocked);
+        db.reviewPair(old,PairChoice::Distinct);
+        fixture(other,"now another revision");
+        scan(db,1);scan(db,720);
+        CHECK(db.comparisons(true).empty() && db.comparisons().size()==1);
+        CHECK(db.title(old.b.file,s).verified.empty());
+        CHECK(fs::file_size(film)==uintmax_t(old.a.bytes) && fs::exists(movie));
+        auto empty=s; empty.sources.clear();
+        db.titleSettings(empty);
+        CHECK(db.comparisons().empty());
+    }
+}
+}
+int main(int argc,char** argv) try {
+    auto root=fs::current_path()/(L"compare-"+std::to_wstring(GetTickCount64()));
+    CHECK(fs::create_directory(root));
+    exact(root);
+    scores();
+    visual(root,argc==2 && std::string(argv[1])=="--generated");
+    CHECK(root.parent_path()==fs::current_path() && root.filename().wstring().find(L"compare-")==0);
+    fs::remove_all(root);
+    std::cout<<"Comparison checks passed\n";
+} catch(const StorageError& e){std::wcerr<<e.message;return 1;}
+catch(const std::exception& e){std::cerr<<e.what();return 1;}

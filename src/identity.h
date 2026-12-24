@@ -31,7 +31,7 @@ struct Matches {
 struct TitleReview {
     long long file=0,revision=0;
     Text path,key,digest,status,reason,verified,provider,providerId;
-    bool evidenceChanged=false;
+    bool evidenceChanged=false,inherited=false;
     Evidence evidence;
     std::vector<Candidate> items;
 };

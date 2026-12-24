@@ -15,4 +15,6 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 requires separate approval.
+- Phases 1–3 are approved and merged. Phase 4 is authorized. Phase 5 requires separate approval.
+- The working Phase 4 boundary is read-only comparison through keeper selection. Confirm timing for synchronized playback and quality recommendations separately.
+- Validate visual confidence on independent labeled pairs, including close edits and color changes. Report false positives, missed positives and sample coverage.

@@ -1,6 +1,6 @@
 # MOP — Workflows and screen mockups
 
-**Approved workflows and mockups • Phase 3 identification review**
+**Approved workflows and mockups • Phase 4 comparison review**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
@@ -69,7 +69,7 @@ In live mode, completed and stable downloads qualify for automatic removal of NZ
 
 Open **Identify titles**. Check candidate posters, years, summaries and the reason for uncertainty. Search by title and year, enter a provider ID or defer the item. A manual confirmation becomes **User Verified**. For a series correction, inspect the affected episodes before extending it to them. A conflicting identification always requires review.
 
-In Phase 3, select **Review → Identify pending** after scanning. **Filter** cycles through pending, unidentified and other review states. Use **Previous file** and **Next file** to move through the selected group. Use **Search** with a title, optional year or `#` and a numeric provider ID. **Load poster** retrieves available artwork. **Reject** suppresses a candidate for the unchanged video. Open **Rejected** and select **Reconsider** to restore it. **Defer** saves the item for later review. **Review series** offers other eligible episodes one at a time after a series confirmation. Duplicate comparison remains deferred.
+In Phase 3, select **Review → Identify pending** after scanning. **Filter** cycles through pending, unidentified and other review states. Use **Previous file** and **Next file** to move through the selected group. Use **Search** with a title, optional year or `#` and a numeric provider ID. **Load poster** retrieves available artwork. **Reject** suppresses a candidate for the unchanged video. Open **Rejected** and select **Reconsider** to restore it. **Defer** saves the item for later review. **Review series** offers other eligible episodes one at a time after a series confirmation. Open **Compare** to review copies separately.
 
 Choose **Select file** on each video, moving between files with **Next file** and **Previous file**. **Refresh selected** requests fresh results for that group and keeps verified decisions intact. **Deselect file** removes the current item. **Clear selection** resets the group. If a selected file has changed, clear the group and select the files again.
 
@@ -99,6 +99,12 @@ The staging count is the full season count. The source remains one file until sp
 For a proposed name such as `Café Harbor (2021).mkv`, compare the original with `Cafe Harbor (2021).mkv`. Choose **Keep original**, **Use suggested spelling**, **Edit** or **Decide later**. If the unmarked spelling already exists, stop and resolve the collision. A filename decision leaves the embedded title unchanged. Each directory rename still requires individual approval.
 
 ## Screen 4. Compare copies
+
+**Phase 4 review.** In **Library**, scan the isolated test folders. Open **Compare** to see exact copies. Configure local FFmpeg and FFprobe paths and select **Analyze / resume** to add visual matches. **Pause analysis** saves completed work. **Analyze afresh** requests new samples. A skipped file needs investigation before drawing conclusions.
+
+Check the filenames, locations, sizes, title decisions and technical details on both sides. The evidence fields include matched samples, runtime differences and positions to check. Use **Prefer A**, **Prefer B**, **Mark distinct** or **Defer**. For conflicting evidence, resolve the conflict before choosing a preference. **Show decisions** and **Return to review** reopen a saved pair. All choices leave the media in place, including in live mode.
+
+The following approved target mockup includes future playback controls. The current implementation covers evidence and decisions.
 
 This separate example shows a **97% probable duplicate** in Dark mode. The confidence score concerns visual duplication. It does not measure which copy looks better.
 
@@ -175,4 +181,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1 and 2 are approved and merged. Phase 3 is authorized. Phase 4 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–3 are approved and merged. Phase 4 is authorized. Phase 5 requires separate approval.

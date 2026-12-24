@@ -1,6 +1,7 @@
 #pragma once
 #include "scan.h"
 #include "identity.h"
+#include "compare.h"
 #include <atomic>
 #include <ctime>
 #include <functional>
@@ -33,6 +34,7 @@ struct ScanSummary {
     Text role,path,status;
     long long examined=0,added=0,modified=0,missing=0,deferred=0,errors=0,elapsed=0;
     long long pending=0,unidentified=0;
+    long long duplicates=0,recoverable=0,visual=0;
 };
 struct InventoryItem {
     Text path;
@@ -49,6 +51,7 @@ class Storage {
     void checkOutput(const fs::path&) const;
     void replace(const fs::path& source);
     void refreshAssessments();
+    void reuseCopies();
 public:
     explicit Storage(const Settings&);
     ~Storage();
@@ -85,6 +88,9 @@ public:
     Text providerHealth(bool tv) const;
     void recordProvider(bool tv,bool success);
     void updateTitles(const Settings&);
+    std::vector<Comparison> comparisons(bool history=false,bool all=false) const;
+    void reviewPair(const Comparison&,PairChoice);
+    void analyze(const Settings&,Analysis&,bool fresh=false,const Sampler& sampler=sampleVideo);
     void remember(const Decision&);
     std::vector<Decision> decisions() const;
     void exportDecisions(const fs::path&) const;

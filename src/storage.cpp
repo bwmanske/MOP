@@ -168,7 +168,17 @@ void installTitleContext(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=5) {
+void installVisual(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE visual_cache(digest TEXT PRIMARY KEY, algorithm INTEGER NOT NULL,
+            runtime INTEGER NOT NULL, technical TEXT NOT NULL, frames TEXT NOT NULL);
+        CREATE TABLE visual_match(a TEXT NOT NULL,b TEXT NOT NULL,score INTEGER NOT NULL,
+            reordered INTEGER NOT NULL,evidence TEXT NOT NULL,PRIMARY KEY(a,b));
+        PRAGMA user_version=6;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=6) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -203,6 +213,7 @@ void initialize(Db& db,int version=5) {
     if (version>=3) installTracking(db);
     if (version>=4) installTitles(db);
     if (version>=5) installTitleContext(db);
+    if (version>=6) installVisual(db);
     tx.commit();
 }
 
@@ -218,7 +229,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=5) {
+Schema referenceSchema(bool decisionsOnly,int version=6) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -231,12 +242,13 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto second=referenceSchema(false,2);
     static const auto third=referenceSchema(false,3);
     static const auto fourth=referenceSchema(false,4);
+    static const auto fifth=referenceSchema(false,5);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -340,12 +352,13 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"5") {
+        if (version!=L"6") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
-            if (version!=L"4") installTitles(*this);
-            installTitleContext(*this);
+            if (version!=L"4" && version!=L"5") installTitles(*this);
+            if (version!=L"5") installTitleContext(*this);
+            installVisual(*this);
             check(*this);
             tx.commit();
         }
@@ -582,13 +595,23 @@ std::vector<ScanSummary> Storage::summaries() const {
         JOIN sightings obs ON obs.file=f.id AND obs.pass=sc.pass
         WHERE sc.status='Complete' AND obs.old_enough=1 AND f.available=1
           AND (ctx.retry IS NOT NULL OR (w.status IN ('Pending','Unidentified')
-          AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.identity=w.identity AND d.choice='User Verified')))
+          AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.identity=w.identity AND d.choice IN ('User Verified','Exact copy'))))
         GROUP BY r.id
     )sql");
     while (titles.row()) for (auto& summary:result)
         if (summary.role==titles.text() && summary.path==titles.text(1)) {
             summary.pending=titles.number(2); summary.unidentified=titles.number(3);
         }
+    // Count each extra independent copy once. Visual evidence cannot
+    // establish how many bytes could be recovered.
+    for (const auto& pair:comparisons(false,true)) {
+        if (pair.blocked || pair.choice==L"Distinct") continue;
+        auto& extra=pair.b;
+        for (auto& s:result) if (s.role==extra.role && s.path==extra.root) {
+            if (pair.score) ++s.visual;
+            else { ++s.duplicates; s.recoverable+=extra.bytes; }
+        }
+    }
     return result;
 }
 
@@ -653,14 +676,14 @@ void Storage::exportSummary(const fs::path& dest) const {
     checkOutput(dest);
     Staged tmp(dest);
     std::ofstream out(tmp.path,std::ios::binary);
-    out<<"\xef\xbb\xbfRole,Folder,Status,Examined,New,Modified,Missing candidates,Waiting,Errors,Seconds,Duplicates,Unidentified,Recoverable bytes,Pending titles\r\n";
+    out<<"\xef\xbb\xbfRole,Folder,Status,Examined,New,Modified,Missing candidates,Waiting,Errors,Seconds,Exact extra copies,Unidentified,Potential exact bytes,Pending titles,Visual pairs\r\n";
     for (auto& s:summaries()) {
         csvValue(out,s.role); out<<','; csvValue(out,s.path); out<<','; csvValue(out,s.status);
         out<<','<<s.examined<<','<<s.added<<','<<s.modified<<','<<s.missing<<','<<s.deferred
-           <<','<<s.errors<<','<<s.elapsed<<",Not analyzed,";
+           <<','<<s.errors<<','<<s.elapsed<<',';
         if (s.status==L"Complete" && s.role!=L"Quarantine")
-            out<<s.unidentified<<",Not analyzed,"<<s.pending;
-        else out<<"Not analyzed,Not analyzed,Not analyzed";
+            out<<s.duplicates<<','<<s.unidentified<<','<<s.recoverable<<','<<s.pending<<','<<s.visual;
+        else out<<"Not analyzed,Not analyzed,Not analyzed,Not analyzed,Not analyzed";
         out<<"\r\n";
     }
     out.close();
@@ -1226,7 +1249,8 @@ constexpr char eligibleTitles[]=R"sql(
     JOIN title_scope scope ON scope.role=r.role AND scope.path=r.path
         AND scope.rules=substr(sc.rules,instr(sc.rules,char(10))+1)
     JOIN revisions v ON v.id=w.revision
-    LEFT JOIN decisions d ON d.identity=w.identity AND d.choice='User Verified'
+    JOIN file_state p ON p.file=f.id JOIN title_context ctx ON ctx.file=f.id
+    LEFT JOIN decisions d ON d.identity=w.identity AND d.choice IN ('User Verified','Exact copy')
     WHERE sc.status='Complete' AND obs.pass=sc.pass AND obs.old_enough=1 AND f.available=1
 )sql";
 Text rejectedKey(const TitleReview& row,const Candidate& c) {
@@ -1245,6 +1269,211 @@ void saveAssessment(const Db& db,const TitleReview& row) {
               row.items.empty() || row.items.front().rejected?Text{}:row.items.front().title);
     save.bind(3,time(nullptr)); save.bind(4,row.file); save.bind(5,row.revision); save.row();
 }
+}
+
+namespace {
+// Use the same completed, in-scope observations as Review. Hard links
+// are not independent physical copies and must not count towards savings.
+std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false) {
+    auto sql=std::string("SELECT f.id,v.id,v.size,r.path,f.path,r.role,v.digest,p.physical,w.identity,"
+        "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),ctx.conflict,"
+        "ctx.retry IS NOT NULL,w.status,coalesce(d.choice,''),v.modified,p.changed ")+eligibleTitles;
+    sql+=" AND v.size>0 AND length(v.digest)=64 AND p.physical<>'' AND p.single_link=1 ";
+    if (exactOnly) {
+        sql+=" AND v.digest IN (SELECT digest FROM revisions WHERE digest<>'' GROUP BY digest HAVING count(*)>1";
+        if (includeVisual) sql+=" UNION SELECT a FROM visual_match UNION SELECT b FROM visual_match";
+        sql+=")";
+    }
+    sql+=" ORDER BY f.id";
+    Query q(db,sql.c_str());
+    std::vector<Copy> rows;
+    while (q.row()) {
+        Copy c;
+        c.file=q.number(); c.revision=q.number(1); c.bytes=q.number(2);
+        c.root=q.text(3); c.path=(fs::path(c.root)/q.text(4)).wstring(); c.role=q.text(5);
+        c.digest=q.text(6); c.physical=q.text(7); c.key=q.text(8);
+        c.verified=q.text(9); c.provider=q.text(10); c.providerId=q.text(11);
+        c.conflict=q.number(12)!=0;
+        c.held=q.number(13)!=0 || q.text(14)==L"Deferred";
+        c.inherited=q.text(15)==L"Exact copy";
+        c.modified=q.number(16); c.changed=q.number(17);
+        rows.push_back(std::move(c));
+    }
+    return rows;
+}
+
+Text pairChoice(const Db& db,const Comparison& pair) {
+    Query q(db,"SELECT choice FROM decisions WHERE identity=?");
+    q.bind(1,pair.key());
+    return q.row()?q.text():Text{};
+}
+}
+
+void Storage::reuseCopies() {
+    // An inherited value never acts as a new source of authority.
+    auto rows=copies(*state,true);
+    std::map<Text,const Copy*> sources;
+    for (auto& c:rows) if (!c.verified.empty() && !c.inherited) {
+        auto [it,first]=sources.emplace(c.digest,&c);
+        if (c.conflict || c.held || (!first && it->second && !copyConflict(*it->second,c).empty()))
+            it->second=nullptr;
+    }
+    for (auto& c:rows) {
+        if (!c.verified.empty() && !c.inherited) continue;
+        auto it=sources.find(c.digest);
+        if (it==sources.end()) continue;
+        auto source=it->second;
+        auto target=c;
+        if (target.inherited) target.verified.clear();
+        bool ok=source && source->physical!=c.physical && source->bytes==c.bytes &&
+                !c.held && copyConflict(*source,target).empty();
+        if (ok) {
+            Comparison pair;
+            pair.a=*source; pair.b=c;
+            Query reject(*state,"SELECT 1 FROM decisions WHERE identity=? AND choice='Rejected'");
+            reject.bind(1,c.key+L"/reject/"+c.digest+L"/"+source->provider+L"/"+source->providerId);
+            ok=!reject.row() && pairChoice(*state,pair)!=L"Distinct";
+        }
+        if (ok && (!c.inherited || c.verified!=source->verified || c.providerId!=source->providerId ||
+                   c.provider!=source->provider)) {
+            put(*state,{c.key,source->verified,source->provider,source->providerId,L"Exact copy"});
+            record(Outcome::Completed,L"Identification reused",L"Matching full SHA-256");
+        } else if (!ok && c.inherited) {
+            Query drop(*state,"DELETE FROM decisions WHERE identity=? AND choice='Exact copy'");
+            drop.bind(1,c.key); drop.row();
+            Query reset(*state,"UPDATE title_work SET status='Pending',likely='' WHERE file=? AND status='User Verified'");
+            reset.bind(1,c.file); reset.row();
+            saveAssessment(*state,title(c.file,active));
+        }
+    }
+}
+
+void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,const Sampler& sampler) {
+    ensure(ready() && settings.sources==active.sources && settings.plex==active.plex &&
+           fs::path(settings.values.at(L"data"))/L"MOP.sqlite"==file && validate(settings).empty(),
+           L"Check saved locations and restart after changing the Data Folder.");
+    auto rows=copies(*state,false);
+    auto nextCheck=GetTickCount64()+15000;
+    auto stop=[&] {
+        if (GetTickCount64()>=nextCheck) {
+            nextCheck=GetTickCount64()+15000;
+            if (scanDue(settings)) progress.yielded=true;
+        }
+        return progress.pause || progress.yielded;
+    };
+    std::map<Text,Visual> cache;
+    progress.total=int(rows.size());
+    for (auto& c:rows) {
+        if (stop()) return;
+        if (!cache.count(c.digest)) {
+            Visual v;
+            if (!fresh) {
+                Query q(*state,"SELECT runtime,technical,frames FROM visual_cache WHERE digest=? AND algorithm=1");
+                q.bind(1,c.digest);
+                if (q.row()) v={q.number(),q.text(1),q.text(2)};
+            }
+            if (v.frames.size()!=frameCount*frameSize) {
+                v=sampler(c,settings,stop);
+                if (stop()) return;
+                Transaction tx(*state);
+                Query clear(*state,"DELETE FROM visual_match WHERE a=?1 OR b=?1");
+                clear.bind(1,c.digest); clear.row();
+                if (v.frames.size()!=frameCount*frameSize || v.milliseconds<=0) {
+                    Query drop(*state,"DELETE FROM visual_cache WHERE digest=?");
+                    drop.bind(1,c.digest); drop.row();
+                    ++progress.failed;
+                } else {
+                    Query save(*state,"INSERT OR REPLACE INTO visual_cache VALUES(?,1,?,?,?)");
+                    save.bind(1,c.digest); save.bind(2,v.milliseconds);
+                    save.bind(3,v.technical); save.bind(4,v.frames); save.row();
+                }
+                state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+                tx.commit();
+            }
+            if (v.milliseconds>0) cache.emplace(c.digest,std::move(v));
+        }
+        ++progress.done;
+    }
+    // Store evidence independently of the user's display thresholds.
+    auto policy=settings;
+    policy.values[L"possible"]=L"0";
+    auto pairs=visualPairs(rows,cache,policy,stop);
+    if (stop()) return;
+    Transaction tx(*state);
+    state->exec("DELETE FROM visual_match");
+    for (auto& p:pairs) {
+        if (stop()) return;
+        Query save(*state,"INSERT INTO visual_match VALUES(?,?,?,?,?)");
+        save.bind(1,p.a.digest); save.bind(2,p.b.digest); save.bind(3,p.score);
+        save.bind(4,p.reordered); save.bind(5,p.evidence); save.row();
+    }
+    state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+    tx.commit();
+}
+
+std::vector<Comparison> Storage::comparisons(bool history,bool all) const {
+    ensure(ready());
+    auto rows=copies(*state,true,true);
+    std::map<Text,const Copy*> first;
+    std::vector<Comparison> result;
+    for (auto& c:rows) {
+        Query info(*state,"SELECT technical FROM visual_cache WHERE digest=? AND algorithm=1");
+        info.bind(1,c.digest);
+        if (info.row()) c.technical=info.text();
+        auto [it,inserted]=first.emplace(c.digest,&c);
+        if (inserted || it->second->physical==c.physical || it->second->bytes!=c.bytes) continue;
+        Comparison pair;
+        pair.a=*it->second; pair.b=c;
+        auto conflict=copyConflict(pair.a,pair.b);
+        pair.blocked=!conflict.empty();
+        pair.band=pair.blocked?L"Review required":L"Exact duplicate";
+        pair.evidence=L"Full SHA-256 match";
+        if (pair.blocked) pair.evidence+=L" · "+conflict;
+        pair.choice=pairChoice(*state,pair);
+        if (all || history==!pair.choice.empty()) result.push_back(std::move(pair));
+    }
+    auto threshold=[&](const wchar_t* key){ return std::stoi(active.values.at(key)); };
+    Query hits(*state,"SELECT a,b,score,reordered,evidence FROM visual_match WHERE score>=? ORDER BY score DESC,a,b");
+    hits.bind(1,threshold(L"possible"));
+    while (hits.row()) {
+        auto a=first.find(hits.text()),b=first.find(hits.text(1));
+        if (a==first.end() || b==first.end() || a->second->physical==b->second->physical) continue;
+        Comparison p;
+        p.a=*a->second; p.b=*b->second;
+        if (p.a.file>p.b.file) std::swap(p.a,p.b);
+        p.score=int(hits.number(2)); p.reordered=hits.number(3)!=0;
+        auto conflict=copyConflict(p.a,p.b);
+        if (p.reordered) conflict+=L" Scene order may differ";
+        p.blocked=!conflict.empty();
+        p.band=p.blocked?L"Review required":p.score>=threshold(L"high")?L"High confidence":
+               p.score>=threshold(L"probable")?L"Probable duplicate":L"Possible duplicate";
+        p.evidence=(p.blocked?conflict+L" · ":Text{})+hits.text(4);
+        p.choice=pairChoice(*state,p);
+        if (all || history==!p.choice.empty()) result.push_back(std::move(p));
+    }
+    return result;
+}
+
+void Storage::reviewPair(const Comparison& reviewed,PairChoice choice) {
+    ensure(ready());
+    Transaction tx(*state);
+    auto rows=comparisons(!reviewed.choice.empty());
+    auto it=std::find_if(rows.begin(),rows.end(),[&](const Comparison& p) {
+        return p.key()==reviewed.key() && p.a.path==reviewed.a.path && p.b.path==reviewed.b.path &&
+               p.choice==reviewed.choice && p.band==reviewed.band && p.evidence==reviewed.evidence;
+    });
+    ensure(it!=rows.end(),L"These files or the comparison changed. Review again.");
+    bool keep=choice==PairChoice::KeepA || choice==PairChoice::KeepB;
+    ensure(!keep || !it->blocked,L"Resolve conflicting evidence first.");
+    Text action=choice==PairChoice::KeepA?L"Prefer A":choice==PairChoice::KeepB?L"Prefer B":
+                choice==PairChoice::Distinct?L"Distinct":choice==PairChoice::Defer?L"Deferred":L"Reset";
+    if (choice==PairChoice::Reset) {
+        Query drop(*state,"DELETE FROM decisions WHERE identity=?");
+        drop.bind(1,it->key()); drop.row();
+    } else put(*state,{it->key(),it->band,L"",L"",action});
+    if (choice==PairChoice::Distinct || choice==PairChoice::Reset) reuseCopies();
+    record(Outcome::Completed,L"Comparison review",action+L" · No file operation");
+    tx.commit();
 }
 
 // Called in the scan finalization transaction, after provisional move IDs
@@ -1309,6 +1538,7 @@ void Storage::updateTitles(const Settings& settings) {
         }
     }
     refreshAssessments();
+    reuseCopies();
 }
 
 long long Storage::nextTitle(long long from,bool backwards,const Text& filter) const {
@@ -1332,7 +1562,7 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
     TitleReview row;
     std::string sql=std::string("SELECT r.path,f.path,w.identity,w.status,w.reason,w.revision,v.digest,"
         "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),w.lookup,"
-        "coalesce((SELECT conflict FROM title_context WHERE file=w.file),0) ")+eligibleTitles+" AND w.file=?";
+        "ctx.conflict,coalesce(d.choice,'') ")+eligibleTitles+" AND w.file=?";
     Query info(*state,sql.c_str());
     info.bind(1,fileId);
     if (!info.row()) return row;
@@ -1342,6 +1572,7 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
     row.revision=info.number(5); row.digest=info.text(6);
     row.verified=info.text(7); row.provider=info.text(8); row.providerId=info.text(9);
     row.evidenceChanged=info.number(11)!=0;
+    row.inherited=info.text(12)==L"Exact copy";
     if (row.evidenceChanged) row.reason=L"File evidence changed. Check the identification. "+row.reason;
     Query candidates(*state,"SELECT provider,provider_id,title,year,synopsis,poster,alias,episodes,complete "
                             "FROM candidates WHERE lookup=? ORDER BY rowid");
@@ -1516,6 +1747,7 @@ void Storage::decide(const TitleReview& reviewed,Choice action,int index) {
         if (row.status==L"Deferred") { row.status=L"Unidentified"; assess(row,active); }
     }
     saveAssessment(*state,row);
+    if (action==Choice::Confirm) reuseCopies();
     record(Outcome::Completed,L"Title review",row.status);
     tx.commit();
 }
@@ -1565,7 +1797,7 @@ void Storage::titleSettings(const Settings& settings) {
     }
     active.sources=settings.sources;
     active.plex=settings.plex;
-    for (auto key:{L"accept",L"recommend",L"candidate",L"exclude",L"temporary",L"stable"})
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();
@@ -1614,6 +1846,7 @@ void Storage::applySeries(const TitleReview& source,const std::vector<TitleRevie
         put(*state,{it->key,current.verified,current.provider,current.providerId,L"User Verified"});
         saveAssessment(*state,title(it->file,active));
     }
+    reuseCopies();
     record(Outcome::Completed,L"Series confirmation",std::to_wstring(selected.size())+L" episodes");
     tx.commit();
 }
@@ -1635,7 +1868,8 @@ void Storage::exportDecisions(const fs::path& dest) const {
         Transaction tx(output);
         output.exec("PRAGMA application_id=1297043507;PRAGMA user_version=1;");
         output.exec(decisionsTable);
-        for (const auto& item:decisions()) put(output,item);
+        // Recompute inherited labels from live inventory after a rebuild.
+        for (const auto& item:decisions()) if (item.choice!=L"Exact copy") put(output,item);
         tx.commit();
     }
     check(Db(tmp.path),true);
@@ -1658,6 +1892,7 @@ int Storage::importDecisions(const fs::path& source,const Resolve& confirm) {
     if (!accepted.empty()) {
         state->exec("UPDATE title_context SET policy=''");
         refreshAssessments();
+        reuseCopies();
     }
     tx.commit();
     return int(accepted.size());
