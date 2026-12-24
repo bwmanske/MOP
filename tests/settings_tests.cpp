@@ -16,6 +16,8 @@ int wmain(int argc,wchar_t** argv) {
         s.values.at(L"TV")=folder.wstring();
         s.values.at(L"Encode")=alias.wstring();
         CHECK(!validate(s).empty());
+        s.values.at(L"Encode").clear();
+        CHECK(rejects([&]{save(alias/L"MOP.settings",s,false);}));
         s.values.at(L"Encode")=(alias/L"NotCreated/Output").wstring();
         CHECK(!validate(s).empty());
         CHECK(instanceName(folder.wstring())==instanceName(alias.wstring()));
@@ -34,7 +36,11 @@ int wmain(int argc,wchar_t** argv) {
     fs::remove(fake);
     auto local=dir/L"MOP.settings";
     auto fallback=dir/L"user";
+    auto watch=FindFirstChangeNotificationW(dir.c_str(),TRUE,FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME);
+    CHECK(watch!=INVALID_HANDLE_VALUE);
     CHECK(configPath(dir,fallback)==local);
+    CHECK(WaitForSingleObject(watch,100)==WAIT_TIMEOUT);
+    CHECK(FindCloseChangeNotification(watch));
     CHECK(configPath(dir/L"absent",fallback)==fallback/L"MOP.settings");
     Settings s=defaults();
     CHECK(s.on(L"dry") && !s.on(L"dark") && !s.on(L"hardware") && !s.on(L"router") && !s.on(L"tray"));
@@ -54,7 +60,16 @@ int wmain(int argc,wchar_t** argv) {
     s.plex[0].at(L"path")=LR"(\\example.invalid\Media\TV)";
     CHECK(validate(s).empty());
     CHECK(s.sources[0].at(L"monitor")==L"0");
+    auto overlap=defaults();
+    overlap.values[L"data"]=(dir.parent_path()/L"OtherData").wstring();
+    overlap.sources.push_back(rootDefaults(true));
+    overlap.sources.front()[L"path"]=dir.wstring();
+    CHECK(validate(overlap).empty());
+    CHECK(rejects([&]{save(local,overlap,false);}));
+    CHECK(!fs::exists(local));
     save(local,s,false);
+    CHECK(rejects([&]{recover(local,overlap);}));
+    CHECK(!fs::exists(dir/L"MOP.settings.bak"));
     CHECK(load(local)==s);
     CHECK(rejects([&]{save(local,s,false);}));
     CHECK(!fs::exists(dir/L"Incoming") && !fs::exists(dir/L"Data"));

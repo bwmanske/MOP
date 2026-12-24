@@ -7,6 +7,7 @@
 #include <winrt/Windows.Data.Json.h>
 #include <algorithm>
 #include <memory>
+#include <mutex>
 
 namespace mop {
 namespace {
@@ -233,6 +234,15 @@ Provider metadataProvider(Request request,Text movieKey,Text tvKey,Wait wait) {
 Provider onlineProvider(Wait wait) {
     return metadataProvider(send,credential(L"TMDB_API_KEY"),credential(L"TVDB_API_KEY"),std::move(wait));
 }
+PlexGet plexSession(PlexGet transport) {
+    auto blocked=std::make_shared<std::atomic<bool>>(false);
+    return [blocked,transport=std::move(transport)](const Text& path) {
+        if (*blocked) return Response{401,{}};
+        auto r=transport(path);
+        if (r.status==401 || r.status==403) *blocked=true;
+        return r;
+    };
+}
 PlexGet plexConnection() {
     auto url=credential(L"PLEX_URL"),token=credential(L"PLEX_TOKEN");
     if (url.empty() || token.empty() || token.find_first_of(L"\r\n")!=Text::npos) return {};
@@ -245,13 +255,21 @@ PlexGet plexConnection() {
     bool secure=u.nScheme==INTERNET_SCHEME_HTTPS;
     if (!secure && !(u.nScheme==INTERNET_SCHEME_HTTP &&
         (host==L"localhost" || host==L"127.0.0.1" || host==L"::1"))) return {};
-    return [host,secure,port=u.nPort,token](const Text& path) {
+    // Preserve authentication suspension between lookups and refresh requests.
+    static std::mutex mutex;
+    static Text previousUrl,previousToken;
+    static PlexGet session;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (session && url==previousUrl && token==previousToken) return session;
+    previousUrl=url;previousToken=token;
+    session=plexSession([host,secure,port=u.nPort,token](const Text& path) {
         if (path.rfind(L"/library/sections",0)!=0) return Response{};
         return download(host,path,L"Accept: application/json\r\nX-Plex-Client-Identifier: MOP-Windows\r\nX-Plex-Token: "+token+
                         L"\r\n",{},nullptr,port,secure);
-    };
+    });
+    return session;
 }
-PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test) {
+PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wait& wait) {
     PlexSnapshot result;
     if (!get) {
         result.message=L"Check Plex credentials and server URL. Use HTTPS or loopback HTTP.";
@@ -259,11 +277,25 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test) {
     }
     try {
         auto fetch=[&](const Text& path) {
-            if (stop && stop()) throw Failure{L"Plex check stopped"};
-            auto r=get(path);
-            if (r.status==401 || r.status==403) throw Failure{L"Plex authentication failed"};
-            if (r.status!=200) throw Failure{L"Plex unavailable. Verification deferred."};
-            return JsonObject::Parse(r.body).GetNamedObject(L"MediaContainer");
+            for (unsigned attempt=0;attempt<4;++attempt) {
+                if (stop && stop()) throw Failure{L"Plex check stopped"};
+                auto r=get(path);
+                if (r.status==200) return JsonObject::Parse(r.body).GetNamedObject(L"MediaContainer");
+                if (r.status==401 || r.status==403)
+                    throw Failure{L"Plex authentication paused. Correct credentials and restart."};
+                if (attempt==3 || (r.status && r.status!=408 && r.status!=429 && r.status<500)) break;
+                auto delay=std::max(1u<<attempt,r.retryAfter);
+                if (wait) {
+                    if (!wait(delay)) throw Failure{L"Plex check stopped"};
+                } else {
+                    auto until=GetTickCount64()+1000ULL*delay;
+                    while (GetTickCount64()<until) {
+                        if (stop && stop()) throw Failure{L"Plex check stopped"};
+                        Sleep(100);
+                    }
+                }
+            }
+            throw Failure{L"Plex unavailable. Verification deferred."};
         };
         auto sections=fetch(L"/library/sections");
         auto list=sections.GetNamedArray(L"Directory",nullptr);
@@ -290,6 +322,7 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test) {
                         count+offset>size || (!count && offset<size)) throw Failure{L"Incomplete Plex page"};
                     total=int(size);
                     for (int i=0;i<count;++i) {
+                        if (stop && stop()) throw Failure{L"Plex check stopped"};
                         auto m=records.GetObjectAt(i);
                         PlexPart p;
                         p.section=id;

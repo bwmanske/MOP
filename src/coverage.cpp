@@ -129,27 +129,37 @@ bool Proposal::matches(const Proposal& p) const {
         proposed==p.proposed && status==p.status && detail==p.detail && group==p.group && block==p.block && eligible==p.eligible;
 }
 Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Comparison>& pairs,
-                   const PlexSnapshot& server,bool diskComplete,const Settings& settings) {
+                   const PlexSnapshot& server,bool diskComplete,const Settings& settings,const Canceled& stop) {
     Coverage out;
     out.diskComplete=diskComplete;out.serverComplete=server.complete;
     out.message=server.message+(diskComplete?L" · Disk checked":L" · Plex folders incomplete");
     std::map<Text,std::vector<const PlexPart*>> byPath;
     std::set<Text> diskPaths,coveredGroups,uncertain,unmatchedTitles;
+    auto uncertainRecord=[&](const Text& id,const Text& title,const Text& label,int season,int episode) {
+        auto suffix=L"/"+edition(label)+L"/"+std::to_wstring(season)+L"/"+std::to_wstring(episode);
+        if (!id.empty()) uncertain.insert(Text(season<0?L"TMDB/":L"TheTVDB/")+id+suffix);
+        else if (!title.empty()) unmatchedTitles.insert(lower(title)+suffix);
+    };
     std::map<Text,std::vector<const MediaItem*>> verified;
     std::map<Text,int> sources;
     std::map<Text,std::set<int>> seasons;
     std::map<std::pair<long long,long long>,const Comparison*> comparisons;
     for (auto& p:pairs) {
+        if (stop && stop()) return {};
         comparisons[{p.a.file,p.b.file}]=&p;
         comparisons[{p.b.file,p.a.file}]=&p;
     }
-    if (server.complete) for (auto& part:server.parts) byPath[pathKey(part.path)].push_back(&part);
+    if (server.complete) for (auto& part:server.parts) {
+        if (stop && stop()) return {};
+        byPath[pathKey(part.path)].push_back(&part);
+    }
     auto group=[](const MediaItem& m) {
         if (m.title.id.empty()) return Text(L"Unresolved titles");
         return m.title.title+L" ("+m.title.year+L")"+(m.evidence.tv()?L" · S"+digits(m.evidence.season):Text{})+
             L" · "+m.title.provider+L" "+m.title.id;
     };
     for (auto& m:items) {
+        if (stop && stop()) return {};
         auto& e=m.evidence;
         auto episodes=e.tv()?e.episodes:std::vector<int>{-1};
         if (m.copy.role==L"Source") {
@@ -188,26 +198,26 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
                 coveredGroups.insert(p.group);
             }
             if (p.status!=L"Verified on disk and in Plex") {
-                uncertain.insert(p.identity);
-                unmatchedTitles.insert(lower(e.title));
-                unmatchedTitles.insert(lower(m.title.title));
-                for (auto part:parts) unmatchedTitles.insert(lower(part->title));
+                uncertainRecord(m.title.id,m.title.title.empty()?e.title:m.title.title,e.edition,e.season,n);
+                for (auto part:parts) if (conflict || part->episode==n)
+                    uncertainRecord(part->id,part->title,part->edition,part->season,part->episode);
             }
             out.rows.push_back(std::move(p));
         }
     }
-    if (server.complete) for (auto& part:server.parts) if (!diskPaths.count(pathKey(part.path))) {
+    if (server.complete) for (auto& part:server.parts) {
+        if (stop && stop()) return {};
+        if (diskPaths.count(pathKey(part.path))) continue;
         Proposal p;
         p.group=L"Plex discrepancies";p.source.path=part.path;p.source.role=L"Server";
         p.status=diskComplete?L"Server only · check path":L"Disk verification pending";
         p.detail=part.title;
         if (part.season>=0) p.episode=L"S"+digits(part.season)+L"E"+digits(part.episode);
-        unmatchedTitles.insert(lower(part.title));
-        if (!part.id.empty()) uncertain.insert(Text(part.season<0?L"TMDB/":L"TheTVDB/")+part.id+L"/"+
-            edition(part.edition)+L"/"+std::to_wstring(part.season)+L"/"+std::to_wstring(part.episode));
+        uncertainRecord(part.id,part.title,part.edition,part.season,part.episode);
         out.rows.push_back(std::move(p));
     }
     for (auto& m:items) if (m.copy.role==L"Source") {
+        if (stop && stop()) return {};
         auto& e=m.evidence;
         auto episodes=e.episodes;
         if (episodes.empty()) episodes.push_back(-1);
@@ -222,7 +232,8 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
             if (!reliable(m)) p.status=L"Review identification or episode order";
             else if (!diskComplete || !server.complete || !(e.tv()?server.shows:server.movies))
                 p.status=L"Verification pending";
-            else if (uncertain.count(p.identity) || unmatchedTitles.count(lower(m.title.title)))
+            else if (uncertain.count(p.identity) || unmatchedTitles.count(lower(m.title.title)+L"/"+
+                     edition(e.edition)+L"/"+std::to_wstring(e.season)+L"/"+std::to_wstring(n)))
                 p.status=L"Conflict · resolve disk and Plex records";
             else if (hits!=verified.end()) {
                 p.status=L"Existing in Plex";

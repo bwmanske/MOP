@@ -325,3 +325,7 @@ The playback implementation uses the configured FFmpeg and FFprobe tools followi
 The user approved Phase 5 and its merge into main. Phase 6 is authorized on `feature/phase-6` from main. Phase 7 requires separate explicit authorization. Production access remains on hold.
 
 The user approved movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans for Phase 6. Defer live file transfers and encoding. Saving a plan cannot approve a replacement, quarantine, deletion or future execution.
+
+### Phase 6 pre-merge corrections
+
+The user approved addressing all seven review findings. Keep settings writes and active storage outside media folders. Track both sides of conflicting Plex records, preserve edition labels and revalidate stored plans and drafts. Apply the service failure policy to Plex reads and support cancellation throughout coverage checks. Repeat regression testing, the independent Dry Run safety audit and the pre-merge review using isolated synthetic data. Merge and Phase 7 remain on hold.

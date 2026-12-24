@@ -379,6 +379,10 @@ void testScanUi(const fs::path& exe) {
         CHECK(!GetDlgItem(h,731) && GetDlgItem(h,717));
         for (int i=0;i<6;++i) click(h,717);
         CHECK(controlText(h,731)==film.wstring());
+        // All service variables were removed from the child environment.
+        click(h,703);
+        for (int i=0;i<250 && !GetDlgItem(h,730);++i) Sleep(20);
+        CHECK(controlText(h,730).find(L"Check Plex credentials")!=Text::npos);
         click(h,701);
         click(h,102);
         CHECK(controlText(h,432)==film.wstring());
@@ -532,6 +536,21 @@ int wmain(int argc,wchar_t** argv) try {
         CHECK(SendDlgItemMessageW(h,319,LB_GETCOUNT,0,0)==1);
         RECT original{};
         CHECK(GetWindowRect(GetDlgItem(h,500),&original));
+        // Try to reuse the running Data Folder and portable settings folder.
+        click(h,207);
+        CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM((dir.parent_path()/L"OtherData").c_str())));
+        click(h,200);
+        click(h,309);
+        for (auto folder:{dir/L"Data",dir}) {
+            CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM(folder.c_str())));
+            PostMessageW(h,WM_COMMAND,300,0);
+            auto popup=first.find(L"#32770");
+            CHECK(controlText(popup,1001).find(folder==dir?L"settings outside":L"before reusing")!=Text::npos);
+            PostMessageW(popup,WM_COMMAND,IDNO,0);
+            for (int i=0;i<100 && IsWindow(popup);++i) Sleep(20);
+            CHECK(!IsWindow(popup) && readStartup(config)==s);
+        }
+        click(h,301);
         click(h,309); // Add a source
         CHECK(SendMessageW(GetDlgItem(h,500),WM_SETTEXT,0,LPARAM((dir/L"Synthetic").c_str())));
         click(h,201);

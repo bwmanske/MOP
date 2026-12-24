@@ -1375,7 +1375,10 @@ void setScope(const Db& db,const Settings& settings) {
 
 // Use the same completed, in-scope observations as Review. Hard links
 // are not independent physical copies and must not count towards savings.
-std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false,Id selected=0) {
+void checkCoverageStop(const Canceled& stop) {
+    if (stop && stop()) throw StorageError{L"Coverage stopped. No partial results published."};
+}
+std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false,Id selected=0,const Canceled& stop={}) {
     auto sql=std::string("SELECT f.id,v.id,v.size,r.path,f.path,r.role,v.digest,p.physical,w.identity,"
         "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),ctx.conflict,"
         "ctx.retry IS NOT NULL,w.status,coalesce(d.choice,''),v.modified,p.changed ")+eligibleTitles;
@@ -1391,6 +1394,7 @@ std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false,Id
     if (selected) q.bind(1,selected);
     std::vector<Copy> rows;
     while (q.row()) {
+        checkCoverageStop(stop);
         Copy c;
         c.file=q.number(); c.revision=q.number(1); c.bytes=q.number(2);
         c.root=q.text(3); c.path=(fs::path(c.root)/q.text(4)).wstring(); c.role=q.text(5);
@@ -1567,9 +1571,9 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
     tx.commit();
 }
 
-void Storage::visitComparisons(const std::function<void(const Comparison&)>& visit) const {
+void Storage::visitComparisons(const std::function<void(const Comparison&)>& visit,const Canceled& stop) const {
     ensure(ready());
-    auto rows=copies(*state,true,true);
+    auto rows=copies(*state,true,true,0,stop);
     std::map<Text,const Copy*> first,byStamp;
     std::map<Text,std::vector<const Copy*>> groups;
     std::set<Text> displayed,defeated;
@@ -1593,6 +1597,7 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
         visit(pair);
     };
     for (auto& c:rows) {
+        checkCoverageStop(stop);
         Query info(*state,"SELECT v.technical,q.width,q.height,q.detail,q.noise,q.blocks,q.frames,q.audio,q.english,q.forced,q.unknown,"
                           "q.bitrate,q.full_dialog,q.signs,q.audio_codec "
                           "FROM visual_cache v JOIN quality q ON v.digest=q.digest WHERE v.digest=? AND v.algorithm=4");
@@ -1613,6 +1618,7 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
     // Replay previously reviewed edges even if discovery order changed.
     Query saved(*state,"SELECT identity FROM decisions WHERE identity GLOB 'pair2/*'");
     while (saved.row()) {
+        checkCoverageStop(stop);
         auto key=saved.text();
         auto split=key.find(L'|');
         if (split==Text::npos) continue;
@@ -1622,6 +1628,7 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
         exact(a,b,first[a.digest]!=&a && first[a.digest]!=&b);
     }
     for (auto& [digest,group]:groups) {
+        checkCoverageStop(stop);
         if (group.size()<2) continue;
         auto anchor=group.front();
         for (size_t i=1;i<group.size();++i) exact(*anchor,*group[i],false);
@@ -1638,6 +1645,7 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
                      "LEFT JOIN visual_check v ON m.a=v.a AND m.b=v.b WHERE m.score>=? ORDER BY m.score DESC,m.a,m.b");
     hits.bind(1,threshold(L"possible"));
     while (hits.row()) {
+        checkCoverageStop(stop);
         auto a=first.find(hits.text()),b=first.find(hits.text(1));
         if (a==first.end() || b==first.end() || a->second->physical==b->second->physical) continue;
         Comparison p;
@@ -2009,10 +2017,11 @@ void Storage::decide(const TitleReview& reviewed,Choice action,int index) {
     tx.commit();
 }
 
-Coverage Storage::coverage(const PlexSnapshot& snapshot) const {
+Coverage Storage::coverage(const PlexSnapshot& snapshot,const Canceled& stop) const {
     ensure(ready());
     bool complete=!active.plex.empty();
     for (auto& f:active.plex) {
+        checkCoverageStop(stop);
         Query q(*state,"SELECT 1 FROM scans s JOIN roots r ON r.id=s.root JOIN title_scope t "
             "ON t.path=r.path AND t.role=r.role WHERE r.role='Plex' AND r.path=? AND s.status='Complete' "
             "AND s.errors=0 AND s.waiting=0 AND t.rules=substr(s.rules,instr(s.rules,char(10))+1)");
@@ -2021,11 +2030,17 @@ Coverage Storage::coverage(const PlexSnapshot& snapshot) const {
         if (!q.row() || !fs::is_directory(f.at(L"path"),error)) complete=false;
     }
     std::vector<MediaItem> items;
-    for (auto& c:copies(*state,false)) {
+    std::set<Id> stale;
+    for (auto& c:copies(*state,false,false,0,stop)) {
+        checkCoverageStop(stop);
         auto row=title(c.file,active);
         MediaItem item;
         item.copy=c;item.evidence=row.evidence;
-        if (c.role==L"Plex" && !currentVideo(c)) { item.copy.held=true;complete=false; }
+        if (!currentVideo(c)) {
+            item.copy.held=true;
+            if (c.role==L"Plex") complete=false;
+            else stale.insert(c.file);
+        }
         if (!row.verified.empty()) {
             for (auto& candidate:row.items)
                 if (candidate.provider==row.provider && candidate.id==row.providerId && !candidate.rejected)
@@ -2040,8 +2055,19 @@ Coverage Storage::coverage(const PlexSnapshot& snapshot) const {
         }
         items.push_back(std::move(item));
     }
-    auto result=reconcile(items,comparisons(false,true),snapshot,complete,active);
+    std::vector<Comparison> pairs;
+    visitComparisons([&](const Comparison& pair){ checkCoverageStop(stop);pairs.push_back(pair); },stop);
+    checkCoverageStop(stop);
+    auto result=reconcile(items,pairs,snapshot,complete,active,stop);
+    checkCoverageStop(stop);
     for (auto& p:result.rows) if (p.source.role==L"Source") {
+        checkCoverageStop(stop);
+        if (stale.count(p.source.file)) {
+            p.status=L"Source changed or unavailable · rescan";
+            p.decision=L"Needs review";
+            p.eligible=false;
+            continue;
+        }
         Query q(*state,"SELECT source,stamp,proposed,destination,status,choice FROM staging_plans WHERE plan_key=?");
         q.bind(1,p.key());
         if (q.row()) {
@@ -2053,13 +2079,25 @@ Coverage Storage::coverage(const PlexSnapshot& snapshot) const {
         Query draft(*state,"SELECT destination FROM staging_plans WHERE plan_key=? AND source=? AND stamp=? AND proposed=? AND status=?");
         draft.bind(1,L"draft/"+p.key());draft.bind(2,p.source.path);draft.bind(3,p.source.stamp());
         draft.bind(4,p.proposed);draft.bind(5,p.status);
-        if (draft.row() && p.eligible) p.draft=draft.text();
-        if (p.eligible && p.block.empty()) {
+        auto checkTarget=[](const Text& target) -> Text {
+            auto issue=destinationIssue(target);
+            if (!issue.empty()) return issue;
             std::error_code ec;
-            if (fs::exists(p.target,ec)) p.block=L"Destination exists · resolve collision";
-            else if (ec) p.block=L"Cannot verify destination";
+            if (fs::exists(target,ec)) return L"Destination exists · resolve collision";
+            return ec?L"Cannot verify destination":Text{};
+        };
+        if (p.eligible && p.block.empty()) p.block=checkTarget(p.target);
+        if (!p.block.empty() && p.decision==L"Planned") p.decision=L"Needs review";
+        if (draft.row() && p.eligible) {
+            auto issue=checkTarget(draft.text());
+            if (issue.empty()) p.draft=draft.text();
+            else {
+                p.decision=L"Needs review";
+                p.draftIssue=L" · Draft: "+issue;
+            }
         }
     }
+    checkCoverageStop(stop);
     return result;
 }
 
@@ -2166,8 +2204,12 @@ void Storage::refreshAssessments() {
         clear.bind(1,policy); clear.bind(2,id); clear.row();
     }
 }
+bool Storage::safeScope(const Settings& settings) const {
+    // These remain the active locations until the current instance closes.
+    return outsideMedia(settings,file) && outsideMedia(settings,backups);
+}
 void Storage::titleSettings(const Settings& settings) {
-    ensure(ready());
+    ensure(ready() && safeScope(settings),L"Restart with separate data and backup folders before adding this media location.");
     std::unique_ptr<Transaction> tx;
     if (sqlite3_get_autocommit(state->db)) tx=std::make_unique<Transaction>(*state);
     // Only expose a root when its latest scan used today's exclusions and

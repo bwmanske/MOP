@@ -52,12 +52,13 @@ class Storage {
     void replace(const fs::path& source);
     void refreshAssessments();
     void reuseCopies();
-    void visitComparisons(const std::function<void(const Comparison&)>&) const;
+    void visitComparisons(const std::function<void(const Comparison&)>&,const Canceled& stop={}) const;
 public:
     explicit Storage(const Settings&);
     ~Storage();
     const fs::path& database() const { return file; }
     const fs::path& backupFolder() const { return backups; }
+    bool safeScope(const Settings&) const;
     bool ready() const { return bool(state); }
     void open();
     void backup(const fs::path& destination);
@@ -87,7 +88,7 @@ public:
     void applySeries(const TitleReview&,const std::vector<TitleReview>&);
     Text titleCounts() const;
     void titleSettings(const Settings&);
-    Coverage coverage(const PlexSnapshot&) const;
+    Coverage coverage(const PlexSnapshot&,const Canceled& stop={}) const;
     void savePlans(const PlexSnapshot&,const std::vector<Proposal>&,bool defer,bool reject=false);
     void planDraft(const Proposal* row,bool remove);
     Text providerHealth(int tv) const;

@@ -15,8 +15,9 @@ struct PlexSnapshot {
     bool movies=false,shows=false;
 };
 using PlexGet=std::function<Response(const Text&)>;
+PlexGet plexSession(PlexGet transport);
 PlexGet plexConnection();
-PlexSnapshot readPlex(const PlexGet&,const Canceled& stop={},bool test=false);
+PlexSnapshot readPlex(const PlexGet&,const Canceled& stop={},bool test=false,const Wait& wait={});
 bool refreshPlex(const PlexGet&,const PlexSnapshot&,bool dry,bool manual,const Canceled& cancel={});
 struct MediaItem {
     Copy copy;
@@ -26,7 +27,7 @@ struct MediaItem {
 };
 struct Proposal {
     Copy source;
-    Text group,identity,episode,status,detail,target,decision,block,proposed,draft,confidence;
+    Text group,identity,episode,status,detail,target,decision,block,proposed,draft,confidence,draftIssue;
     bool alternate=false;
     bool eligible=false;
     Text key() const;
@@ -38,7 +39,7 @@ struct Coverage {
     Text message;
 };
 Coverage reconcile(const std::vector<MediaItem>&,const std::vector<Comparison>&,
-                   const PlexSnapshot&,bool diskComplete,const Settings&);
+                   const PlexSnapshot&,bool diskComplete,const Settings&,const Canceled& stop={});
 Text spelling(const Text&);
 Text destinationIssue(const Text&);
 }

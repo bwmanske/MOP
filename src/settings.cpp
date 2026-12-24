@@ -164,11 +164,10 @@ bool present(const wchar_t* variable) {
 fs::path configPath(const fs::path& directory, const fs::path& fallback) {
     auto local = directory / L"MOP.settings";
     auto user = fallback / L"MOP.settings";
-    // Test the executable directory without overwriting a file or reading media.
-    // An existing settings file in a read-only installation is left untouched.
-    auto probe = temporary(directory);
-    HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE|DELETE, 0, nullptr, CREATE_NEW,
-                           FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    // Settings have not been read yet. Check directory access without creating a probe.
+    HANDLE h=CreateFileW(directory.c_str(),FILE_ADD_FILE,
+                         FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+                         OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
     if (h == INVALID_HANDLE_VALUE) return user;
     CloseHandle(h);
     if (fs::exists(local) && (GetFileAttributesW(local.c_str()) & FILE_ATTRIBUTE_READONLY)) return user;
@@ -335,6 +334,7 @@ Settings load(const fs::path& path) {
     return s;
 }
 static void writeSettings(const fs::path& path, const Settings& s, bool replace) {
+    require(outsideMedia(s,path));
     Text raw=L"\uFEFFMOP 2\n";
     auto write=[&](const Fields& fields) {
         for (auto& [key,value] : fields) raw+=key+L"="+value+L"\n";
@@ -377,11 +377,11 @@ void protectStartup(const fs::path& path, const Settings& expected) {
 // exact original and never overwrite an earlier recovery copy.
 void recover(const fs::path& config, Settings settings) {
     settings.values.at(L"dry")=L"1";
-    require(validate(settings).empty());
+    require(validate(settings).empty() && outsideMedia(settings,config));
     auto backup=config;
     backup+=L".bak";
     if (fs::exists(backup)) backup+=temporary(config.parent_path()).stem().wstring();
-    require(CopyFileW(config.c_str(),backup.c_str(),TRUE)!=0);
+    require(outsideMedia(settings,backup) && CopyFileW(config.c_str(),backup.c_str(),TRUE)!=0);
     save(config,settings,true);
 }
 }

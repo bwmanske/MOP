@@ -16,7 +16,25 @@ void services() {
         if (url.find(L"Start=1")!=Text::npos) return {200,LR"({"MediaContainer":{"offset":1,"totalSize":2,"size":1,"Metadata":[{"title":"Test","Media":[{"Part":[{"file":"B.mp4"}]}]}]}})"};
         return {200,LR"({"MediaContainer":{"offset":0,"totalSize":2,"size":1,"Metadata":[{"title":"Film","Guid":[{"id":"tmdb://7"}],"Media":[{"Part":[{"file":"A.mp4"}]}]}]}})"};
     };
+    std::vector<unsigned> delays;
+    Wait immediate=[&](unsigned delay){delays.push_back(delay);return true;};
+    int attempts=0;
+    PlexGet unavailable=[&](auto&){++attempts;return Response{503,{},0};};
+    CHECK(!readPlex(unavailable,{},false,immediate).complete && attempts==4);
+    CHECK(delays==std::vector<unsigned>({1,2,4}));
+    attempts=0;delays.clear();
+    auto retry=readPlex([&](auto& path){return ++attempts==1?Response{429,{},7}:fake(path);},{},true,immediate);
+    CHECK(retry.complete && attempts==2 && delays==std::vector<unsigned>{7});
+    attempts=0;
+    CHECK(!readPlex(unavailable,{},false,[](unsigned){return false;}).complete && attempts==1);
+    int denied=0;
+    auto blocked=plexSession([&](auto&){++denied;return Response{403,{}};});
+    CHECK(!readPlex(blocked).complete && !readPlex(blocked).complete && denied==1);
+    CHECK(readPlex(plexSession(fake),{},true).complete);
+    calls=0;
     auto s=readPlex(fake);
+    CHECK(!refreshPlex(blocked,s,true,true) && denied==1);
+    attempts=0;CHECK(!refreshPlex(unavailable,s,true,true) && attempts==1);
     CHECK(s.complete && calls==5 && s.parts.size()==3 && s.parts[0].id==L"88" && s.parts[0].episode==3);
     CHECK(s.parts[1].id==L"7");
     CHECK(!refreshPlex(fake,s,true,false) && !refresh);
@@ -58,6 +76,10 @@ void grouping(const fs::path& root) {
     CHECK(middle.target==(root/L"tv"/L"Pier (2020) S01 E03"/L"S01E01E02E03-Arrival $ The Beacon $ Home.mkv").wstring());
     CHECK(!find(reconcile({pack},{},{},false,s)).eligible);
     server.parts[0].episode=2;CHECK(!find(check(),L"E02").eligible);
+    CHECK(find(check(),L"E03").status==L"Existing in Plex");
+    auto differentSeason=pack;differentSeason.evidence.season=2;
+    CHECK(find(reconcile({differentSeason,one,three},{},server,true,s)).eligible);
+    CHECK(reconcile({pack,one},{},server,true,s,[]{return true;}).rows.empty());
     server.parts.clear();CHECK(check().unrecognized && !find(check()).eligible);
     CHECK(find(reconcile({pack},{},server,true,s)).status==L"New season pack");
     pack.total=100;CHECK(find(reconcile({pack},{},server,true,s)).target.find(L"S01E001")!=Text::npos);
@@ -77,6 +99,11 @@ void grouping(const fs::path& root) {
     pair.b.quality={1280,720,750,50,60,5,320};
     auto upgrade=find(reconcile({film,original},{pair},server,true,s));
     CHECK(upgrade.status.find(L"Potential upgrade")==0 && !upgrade.eligible);
+    server.parts.front().id=L"88";server.parts.front().title=L"Alternate language";
+    auto localized=film;localized.title.id=L"88";localized.title.title=L"Local release";
+    CHECK(!find(reconcile({localized,original},{},server,true,s)).eligible);
+    server.parts.front().title=L"Café";
+    CHECK(find(reconcile({film},{},server,true,s)).eligible);
     server.parts.front().id.clear();
     CHECK(find(reconcile({film,original},{},server,true,s)).status.find(L"Conflict")==0);
     CHECK(find(reconcile({film},{},server,true,s),{},L"Server").status.find(L"Server only")==0);
@@ -155,6 +182,19 @@ void persist(const fs::path& root) {
             Matches found;Candidate c;c.provider=L"TMDB";c.id=L"10";c.title=L"Coast";c.year=L"2020";
             found.items.push_back(c);return found;
         });
+        for (auto path:{db.database().parent_path(),db.backupFolder()}) {
+            auto next=settings;
+            next.values[L"data"]=(root/L"newdata").wstring();
+            next.sources.push_back(rootDefaults(true));next.sources.back()[L"path"]=path.wstring();
+            CHECK(validate(next).empty() && !db.safeScope(next));
+            bool refused=false;
+            try {db.titleSettings(next);} catch (const StorageError&) {refused=true;}
+            CHECK(refused);
+        }
+        int polls=0;
+        bool canceled=false;
+        try {db.coverage(server,[&]{return ++polls==3;});} catch (const StorageError&) {canceled=true;}
+        CHECK(canceled && polls==3);
         auto proposal=find(db.coverage(server));
         CHECK(proposal.eligible && proposal.target==(dest/file.filename()).wstring());
         auto reject=[&](PlexSnapshot snap,Proposal row) {
@@ -188,7 +228,21 @@ void persist(const fs::path& root) {
     db.savePlans(server,{collision},false);
     p=find(db.coverage(server));
     CHECK(p.target==collision.target && p.decision==L"Planned" && p.block.empty());
+    db.planDraft(&p,false);
+    std::ofstream(p.target)<<"collision";
+    auto blocked=find(db.coverage(server));
+    CHECK(blocked.decision==L"Needs review" && blocked.draft.empty() && !blocked.block.empty());
+    fs::remove(p.target);
+    auto draft=p;
+    draft.target=(dest/L"Taken.mkv").wstring();
+    db.planDraft(&draft,false);
+    std::ofstream(draft.target)<<"second collision";
+    blocked=find(db.coverage(server));
+    CHECK(blocked.draft.empty() && blocked.decision==L"Needs review");
+    db.planDraft(&p,false);
     std::ofstream(file,std::ios::app)<<"changed";
+    auto altered=find(db.coverage(server));
+    CHECK(!altered.eligible && altered.decision==L"Needs review" && altered.draft.empty());
     bool stale=false;
     try {db.savePlans(server,{p},false);} catch (const StorageError&) {stale=true;}
     CHECK(stale && fs::file_size(dest/file.filename())==8);

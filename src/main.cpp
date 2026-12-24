@@ -477,7 +477,8 @@ struct Window {
                 }
             } else if (running!=TestPlex && running!=Maintenance) { report={};coverageRows.clear();selectedPlans.clear();cursor=0; }
             if (running!=Maintenance && !wasScan && running!=SavePlan && running!=DeferPlan && running!=RejectPlan) {
-                logEvent(Outcome::Completed,operation(running),message);
+                logEvent(running==CheckPlex && !report.serverComplete?Outcome::Failed:Outcome::Completed,
+                         operation(running),message);
                 notice=message;
             }
             success=true;
@@ -490,7 +491,11 @@ struct Window {
         if (!success) {
             logEvent(Outcome::Failed,operation(running),storageStatus);
             notice=storageStatus;
-            if (running!=Maintenance && running!=Scheduled) warn(storageStatus);
+            if (running==LocalReview || running==CheckPlex || running==SavePlan) {
+                report={};report.message=storageStatus;coverageRows.clear();selectedPlans.clear();
+            }
+            if (running!=Maintenance && running!=Scheduled && !((running==LocalReview || running==CheckPlex) && stopTitles))
+                warn(storageStatus);
         }
         bool rebuilt=running==RebuildDb && success;
         running=0;
@@ -1020,7 +1025,7 @@ struct Window {
         label(440,250,w-472,std::to_wstring(cursor-begin+1)+L" of "+std::to_wstring(end-begin)+
             L"   ·   "+p.source.role+L"   ·   "+p.episode,Bold);
         read(731,291,p.source.path);
-        read(732,329,p.status+L"   "+p.decision+L"   "+p.confidence+L"   "+p.detail);
+        read(732,329,p.status+L"   "+p.decision+L"   "+p.confidence+L"   "+p.detail+p.draftIssue);
         label(202,367,w-235,p.block.empty()?L"Staging preview   ·   Original extension retained   ·   No files will move":p.block,
               Bold,p.block.empty()?Muted:Warning);
         bool allowed=saved.on(L"dry") && p.eligible && !p.target.empty();
@@ -1126,13 +1131,17 @@ struct Window {
             else {
                 auto get=plexConnection();
                 snapshot=readPlex(get,[this]{return stopTitles.load();},id==TestPlex || id==RefreshPlex);
+                if (stopTitles) throw StorageError{L"Coverage stopped."};
                 storage->recordProvider(2,snapshot.complete);
                 if (id==TestPlex) {
                     if (!snapshot.complete) throw StorageError{snapshot.message};
                     return snapshot.message;
                 }
                 if (id==RefreshPlex) {
-                    if (!refreshPlex(get,snapshot,dry,true)) throw StorageError{L"Plex refresh unavailable"};
+                    if (!refreshPlex(get,snapshot,dry,true)) {
+                        storage->recordProvider(2,false);
+                        throw StorageError{L"Plex refresh unavailable"};
+                    }
                     report={};report.message=L"Refresh requested. Check Plex again after the library scan.";
                     return report.message;
                 }
@@ -1142,11 +1151,16 @@ struct Window {
                 storage->titleSettings(settings);
                 storage->savePlans(snapshot,choices,id==DeferPlan || id==RejectPlan,id==RejectPlan);
             }
-            auto result=storage->coverage(snapshot);
+            auto result=storage->coverage(snapshot,[this]{return stopTitles.load();});
             if (id==CheckPlex && !dry && result.unrecognized && result.diskComplete && !stopTitles && !suppressAutoRefresh) {
-                result.message+=refreshPlex(plexConnection(),snapshot,dry,false,[this]{return suppressAutoRefresh || stopTitles;})?
-                    L" · Grouped refresh requested":L" · Refresh unavailable";
+                bool sent=refreshPlex(plexConnection(),snapshot,dry,false,[this]{return suppressAutoRefresh || stopTitles;});
+                if (!sent && !suppressAutoRefresh && !stopTitles) {
+                    storage->recordProvider(2,false);
+                    storage->record(Outcome::Failed,L"Plex refresh",L"Refresh unavailable");
+                }
+                result.message+=sent?L" · Grouped refresh requested":L" · Refresh unavailable";
             }
+            if (stopTitles && (id==LocalReview || id==CheckPlex)) throw StorageError{L"Coverage stopped."};
             if (id==SavePlan) result.message+=L" · Simulation saved";
             if (id==DeferPlan || id==RejectPlan) result.message+=L" · Review decision saved";
             report=std::move(result);
@@ -1701,7 +1715,7 @@ struct Window {
                 hadConfig=fs::exists(config);
                 disk=hadConfig?readStartup(config):defaults(true);
                 saved=disk;
-                if (!locationIssue(saved).empty()) {
+                if (!locationIssue(saved).empty() || !outsideMedia(saved,config)) {
                     saved.values.at(L"dry")=L"1";
                     page=Preferences;
                     tab=Locations;
@@ -1741,6 +1755,7 @@ struct Window {
         saved.values.at(L"dry")=draft.values.at(L"dry")=L"1";
         refresh();
         try {
+            if (!outsideMedia(saved,config)) throw StorageError{L"Settings overlap a media folder."};
             if (hadConfig) protectStartup(config,disk);
             else {
                 fs::create_directories(config.parent_path());
@@ -1759,6 +1774,13 @@ struct Window {
         if (busy()) { warn(L"Wait for the current task to finish before saving settings."); return false; }
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
+        if (!outsideMedia(next,config) || !outsideMedia(next,executable().parent_path()/L"MOP.settings") ||
+            !outsideMedia(next,appData()/L"MOP.settings")) {
+            warn(L"Keep the application and settings outside media folders.");return false;
+        }
+        if (storage && !storage->safeScope(next)) {
+            warn(L"Move the Data Folder or backup location in Settings and restart before reusing the old folder for media.");return false;
+        }
         if (saved.on(L"dry") && !next.on(L"dry") &&
             !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 6 permits grouped Plex refreshes during coverage checks. Live file operations remain disabled.")) return false;
         try {

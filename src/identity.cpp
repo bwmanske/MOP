@@ -71,8 +71,15 @@ Evidence parseTitle(const fs::path& path) {
     static const std::wregex quality(LR"([ ._\[-](?:[0-9]{3,4}p|4k|x26[45]|hevc|bluray|web[- .]?dl|hdtv|dvdrip)\b)",std::regex::icase);
     static const std::wregex token(LR"((?:^|[ ._\[-])(?:s([0-9]{1,4})[ ._-]*e|([0-9]{1,4})x)([0-9]{1,4})(?![0-9]))",std::regex::icase);
     static const std::wregex next(LR"(^[ ._-]*e([0-9]{1,4})(?![0-9]))",std::regex::icase);
-    static const std::wregex edition(LR"((director['’]?s cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut|television cut))",std::regex::icase);
+    static const std::wregex edition(LR"(\b(director['’]?s cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut|television cut)\b)",std::regex::icase);
+    // Read edition labels before removing technical suffixes or extracting TV titles.
+    for (auto& ch:name) if (ch==L'.' || ch==L'_') ch=L' ';
     std::wsmatch m;
+    if (std::regex_search(name,m,edition)) {
+        e.edition=m.str();
+        name=m.prefix().str()+L" "+m.suffix().str();
+        if (std::regex_search(name,edition)) e.ambiguous=true;
+    }
     if (std::regex_search(name,m,quality)) name=m.prefix().str();
     if (std::regex_search(name,m,token)) {
         e.season=std::stoi(m[1].matched?m[1].str():m[2].str());
@@ -94,12 +101,6 @@ Evidence parseTitle(const fs::path& path) {
             static const std::wregex folder(LR"(^(season[ ._-]*[0-9]+.*|specials|s[0-9]+)$)",std::regex::icase);
             if (std::regex_match(parent.filename().wstring(),folder)) parent=parent.parent_path();
             name=parent.filename().wstring();
-        }
-    } else {
-        std::replace(name.begin(),name.end(),L'.',L' ');
-        if (std::regex_search(name,m,edition)) {
-            e.edition=m.str();
-            name=m.prefix().str()+L" "+m.suffix().str();
         }
     }
     e.title=titleYear(name,e.year);

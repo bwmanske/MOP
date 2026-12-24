@@ -10,6 +10,11 @@ namespace {
 void parsing() {
     auto movie=parseTitle(L"Directors Cut - Café (2020).1080p.mkv");
     CHECK(movie.title==L"Café" && movie.year==L"2020" && movie.edition==L"Directors Cut");
+    auto alternate=parseTitle(L"Coast (2020) 1080p Directors Cut.mkv");
+    CHECK(alternate.title==L"Coast" && alternate.edition==L"Directors Cut");
+    auto edition=parseTitle(L"Pier (2020) S01E01 - First - Directors Cut.mkv");
+    CHECK(edition.edition==L"Directors Cut" && edition.episodeTitle==L"First");
+    CHECK(parseTitle(L"Coast (2020) Extended Cut Colorized.mp4").ambiguous);
     auto tv=parseTitle(L"Bridge (2015)/Season 01/S01e01-e02-First $ Second.mp4");
     CHECK(tv.title==L"Bridge" && tv.year==L"2015" && tv.numbering()==L"S01e01e02");
     CHECK(tv.filename==L"S01e01-e02-First $ Second.mp4");
