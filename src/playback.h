@@ -1,0 +1,31 @@
+#pragma once
+#include "compare.h"
+
+namespace mop {
+struct Clip {
+    long long duration=0;
+    Text tracks;
+    bool audio=false;
+    Quality quality;
+};
+constexpr int previewWidth=480,previewHeight=270,previewRate=24;
+constexpr size_t pictureBytes=previewWidth*previewHeight*3;
+struct Segment {
+    std::string frames,pcm;
+};
+struct Timeline {
+    long long at[2]{},length[2]{},offset=0;
+    bool linked=true;
+    int audio=0;
+    void seek(int side,long long ms);
+    void align(long long shift);
+    long long remaining() const;
+};
+bool currentVideo(const Copy&);
+Clip streamDetails(const std::string&,long long bytes);
+Clip probeVideo(const Copy&,const Settings&,const Canceled&);
+Segment decode(const Copy&,const Settings&,long long position,int milliseconds,bool audio,const Canceled&);
+long long stepVideo(const Copy&,const Settings&,long long position,bool forward,const Canceled&);
+bool openVideo(HWND,const Copy&,const Settings&,bool folder);
+HWND preview(HWND owner,const Comparison&,const Settings&,std::function<bool(PairChoice)> choose);
+}

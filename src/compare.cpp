@@ -11,7 +11,7 @@ bool Copy::unchanged(const Copy& other) const {
     return changed==other.changed && file==other.file && revision==other.revision && stamp()==other.stamp() &&
         path==other.path && role==other.role && key==other.key && verified==other.verified &&
         provider==other.provider && providerId==other.providerId && inherited==other.inherited &&
-        conflict==other.conflict && held==other.held && technical==other.technical;
+        conflict==other.conflict && held==other.held && technical==other.technical && quality==other.quality;
 }
 Text Comparison::key() const {
     auto x=a.stamp(),y=b.stamp();

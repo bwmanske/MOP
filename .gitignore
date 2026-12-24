@@ -51,3 +51,7 @@
 !/src/compare.cpp
 !/src/sampling.cpp
 !/tests/compare_tests.cpp
+!/src/quality.cpp
+!/src/playback.h
+!/src/playback.cpp
+!/tests/playback_tests.cpp

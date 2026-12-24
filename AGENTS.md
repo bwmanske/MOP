@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 4 implementation
+## Current phase: Phase 5 implementation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,15 +9,15 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1–3 are approved and merged. Phase 4 is authorized on `feature/phase-4`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 5 without explicit user authorization.
+Phases 1–4 are approved and merged. Phase 5 is authorized on `feature/phase-5`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 6 without explicit user authorization.
 
-The working scope for Phase 4 is read-only duplicate analysis, identification reuse for exact copies and persistent comparison review. Synchronized playback and media operations remain outside this implementation. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
+Phase 5 covers embedded playback, comparison controls, external review tools and evidence-based quality and upgrade recommendations. Media changes, encoding and Plex replacements remain out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 
 ## Technology preferences
 
-MOP — Media Organizer for Plex targets Windows 11 x64. Use Visual Studio with MSVC and CMake. Use HandBrakeCLI, FFmpeg and FFprobe as external utilities. Evaluate libVLC before choosing the embedded playback engine.
+MOP — Media Organizer for Plex targets Windows 11 x64. Use Visual Studio with MSVC and CMake. Use HandBrakeCLI, FFmpeg and FFprobe as external utilities. The Phase 5 libVLC evaluation is documented in the detailed design. Embedded playback uses FFmpeg and FFprobe.
 
 Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable single executable and embedded resources where practical, no browser UI. Integrate the user's existing HandBrake/HandBrakeCLI presets, metadata providers TMDB/TheTVDB and optional OpenRouter. See requirements for precise naming, audio and subtitle rules.
 

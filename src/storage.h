@@ -76,6 +76,7 @@ public:
                                  const Text& search=L"") const;
     void exportSummary(const fs::path&) const;
     TitleReview title(long long file,const Settings&) const;
+    Copy playable(const TitleReview&) const;
     long long nextTitle(long long from,bool backwards,const Text& filter) const;
     int identify(const Settings&,const Provider&,long long file=0,const Text& search={},
                  const Canceled& stop={});

@@ -274,8 +274,14 @@ void testActivityAndReview(const fs::path& exe,Settings settings) {
         click(h,107);
         click(h,207);
         selectFile(app,h,303,exported);
-        // The dialog closes before the settings file is published.
-        for (int i=0;i<150 && !fs::exists(exported);++i) Sleep(20);
+        // Windows can briefly expose an empty path while checking the
+        // destination. Wait for the atomic export before reading it.
+        for (int i=0;i<150;++i) {
+            std::error_code ec;
+            auto size=fs::file_size(exported,ec);
+            if (!ec && size>0) break;
+            Sleep(20);
+        }
         CHECK(fs::exists(exported) && load(exported)==settings);
         selectFile(app,h,303,exported);
         auto error=app.find(L"#32770");
@@ -365,6 +371,7 @@ void testScanUi(const fs::path& exe) {
         checkBanner(h,true);
         click(h,102);
         CHECK(controlText(h,432)==film.wstring());
+        CHECK(GetDlgItem(h,490) && GetDlgItem(h,491) && GetDlgItem(h,492));
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
         click(h,443);
         CHECK(controlText(h,444).find(L"(1)")!=Text::npos);
@@ -448,6 +455,7 @@ void testScanUi(const fs::path& exe) {
         for (int i=0;i<250 && GetDlgItem(h,383);++i) Sleep(20);
         click(h,103);
         CHECK(controlText(h,484).find(L"SHA-256")!=Text::npos);
+        CHECK(GetDlgItem(h,493) && controlText(h,486).find(L"Identical bytes")!=Text::npos);
         click(h,450);
         Sleep(250);
         CHECK(GetDlgItem(h,452) && GetDlgItem(h,484));

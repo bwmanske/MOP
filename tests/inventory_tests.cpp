@@ -49,19 +49,26 @@ int main() try {
         db.open();
         db.remember(decision);
     }
-    auto sixth=[&] { query(dbFile,"DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;"); };
+    auto seventh=[&] { query(dbFile,"DROP TABLE quality;PRAGMA user_version=7;"); };
+    seventh();
+    {
+        Storage prior(s);
+        prior.open();
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==8);
+    }
+    auto sixth=[&] { seventh(); query(dbFile,"DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;"); };
     sixth();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==7);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==8);
     }
     auto fifth=[&] { sixth(); query(dbFile,"DROP TABLE visual_match;DROP TABLE visual_cache;PRAGMA user_version=5;"); };
     fifth();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==7);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==8);
     }
     auto fourth=[&] {
         fifth();
@@ -71,7 +78,7 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==7);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==8);
     }
     auto previous=[&] {
         fourth();
@@ -82,7 +89,7 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==7);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==8);
     }
     previous();
     // Upgrade a previous scan database with a real decision still present.
@@ -92,7 +99,7 @@ int main() try {
         Storage prior(s);
         prior.open();
         CHECK(prior.decisions().at(0)==decision);
-        CHECK(query(dbFile,"PRAGMA user_version")==7);
+        CHECK(query(dbFile,"PRAGMA user_version")==8);
     }
     // Recreate the exact version 1 structure, including the existing decision.
     previous();
@@ -117,7 +124,7 @@ int main() try {
         CHECK(retry.total==1 && summary(db,L"Plex").status==L"Complete");
         CHECK(!db.scanDue(s,now+600));
     }
-    CHECK(query(dbFile,"PRAGMA user_version")==7);
+    CHECK(query(dbFile,"PRAGMA user_version")==8);
     {
         Storage db(s);
         db.open();

@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–3 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning and title identification. Phase 4 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–4 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification and duplicate comparison. Phase 5 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -77,6 +77,14 @@ Confidence scores are provisional. Production acceptance still requires represen
 Use isolated synthetic videos only. Scan stable files in **Library**, then open **Compare**. Exact copies appear without running external tools. Configure local FFmpeg and FFprobe executables in Settings for **Analyze / resume**. Choose **Analyze afresh** to bypass cached samples. Compare the paths, technical details and timeline evidence before recording a preference. **Show decisions** lets you reopen a review. No comparison changes media.
 
 The comparison suite uses simulated frames by default. For the optional decoder check, prepare three silent synthetic videos in a `generated` directory under the isolated build folder. Use `First.mp4` and `Unrelated.mkv` for different encodes of the same high-variation footage, and `Negative.mp4` for independent footage. Run `Release\compare_tests.exe --generated` from that build folder with both tools available.
+
+## Review Phase 5
+
+Use isolated synthetic videos and configure local FFmpeg and FFprobe executables. From **Review**, choose **Preview**, **Open player** or **Show in folder**. A blank external player setting uses the Windows association. **Compare → Compare video** opens an embedded two-copy viewer. Use the two seek bars, **Link** or **Unlink**, half-second adjustments, frame controls and the audio selector. Keeper choices record a preference only.
+
+Run **Analyze / resume** to populate picture and track evidence. Recommendations are provisional. Review the actual footage, language requirements and subtitle coverage before deciding. An upgrade recommendation grants no replacement permission.
+
+Run `Release\playback_tests.exe --generated` from the isolated build directory for the optional viewer checks. Use the same fixture layout as the comparison test, with a 32-second silent 192 × 144 MP4 at 4 fps, its 384 × 288 MKV transcode and a separate negative example. The viewer test exercises seeking, offsets, audio selection, stepping and reopening. Audible output needs separate validation.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

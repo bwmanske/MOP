@@ -313,3 +313,9 @@ The working scope on `feature/phase-4` is read-only exact and visual duplicate d
 ### Phase 4 pre-merge corrections
 
 The user approved correcting all eight findings on the existing feature branch. Require independent timeline evidence for the highest visual band, suspend conflicting inherited labels, preserve revision-bound pair decisions through rebuilds, resume fresh work, retain evidence outside the analysis scope, resolve competing preferences, reject stale review submissions and allow review during analysis. Repeat synthetic validation before merge review. Merging and Phase 5 remain on hold.
+
+## Phase 5 authorization
+
+The user approved Phase 4 and its merge into main. Phase 5 is authorized on a new feature branch from main. Include automated quality and upgrade recommendations alongside playback and review tools. Phase 6 requires separate explicit authorization. Production access remains on hold.
+
+The playback implementation uses the configured FFmpeg and FFprobe tools following the local libVLC evaluation. External playback uses the saved player or the Windows file association. Quality guidance is advisory. A keeper preference never authorizes combining tracks, replacing a Plex file or disposing of another copy.

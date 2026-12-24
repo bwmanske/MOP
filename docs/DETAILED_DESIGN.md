@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–3 are approved and merged. Phase 4 is authorized. Phase 5 and production access remain on hold.
+**Phase**  Phases 1–4 are approved and merged. Phase 5 is authorized. Phase 6 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -50,7 +50,7 @@ At launch, load settings and identify the selected database. Allow only one acti
 
 **Platform and releases.** MOP — Media Organizer for Plex runs as `MOP.exe` on Windows 11 x64. Use Visual Studio, MSVC, C++17 and CMake with native Windows controls, GDI+ and SQLite. Updates are manual initially. Develop on feature branches and promote stable milestones to `main`. MOP uses [GPL-3.0-only](../LICENSE). Review the licenses of the actual dependency builds before distribution.
 
-**External tools.** Use HandBrakeCLI with user presets, FFprobe for stream inspection and FFmpeg for decoding, remuxing and metadata operations. Keep executable paths configurable. Validate required functions against installed versions before relying on them. Evaluate libVLC for embedded previews and synchronized playback, including offset adjustment, frame stepping and audio switching. Final playback engine selection follows that evaluation.
+**External tools.** Use HandBrakeCLI with user presets, FFprobe for stream inspection and FFmpeg for decoding, remuxing and metadata operations. Keep executable paths configurable. Validate required functions against installed versions before relying on them. The Phase 5 playback evaluation and engine choice are recorded in section 5.
 
 ## 3. Desktop interaction
 
@@ -137,6 +137,16 @@ Analysis uses a separate SQLite connection. Keep decoding outside write transact
 Retrieve candidates by shared visual patterns in the body of the video or by title, then check duration. Bound common-pattern buckets and compare one representative per digest. Test offsets up to four sample positions in each direction. Discount flat frames, require varied scenes in both middle quarters and compare color as well as luminance. Score the matched fraction with an error penalty. Cap shifted or materially different runtimes below the default high band. Suspected reordering and conflicting identification, edition or episode clues block preferred-copy selection. Sparse samples can miss short edits and offsets between samples. Scores are provisional. Representative calibration remains outstanding.
 
 Save preferences, deferrals and distinct decisions against the two physical revisions using full digest, physical identity, length and modification time. Store the preferred physical revision independently of display order. Upgrade old pair keys only when both original bindings can be verified in the version 6 database. Revalidate before saving. Return a decision to pending through Show decisions. Summaries attribute each additional exact copy to its folder in inventory order. Potential storage counts unblocked extra exact copies excluding distinct decisions. Visual pairs are reported separately. No choice or estimate authorizes a file operation.
+
+### Phase 5 playback and quality
+
+The local libVLC 3.0.24 evaluation used two silent synthetic clips. Both reported 32 seconds and sought to 8.0 and 8.5 seconds. The probe crashed during stop both with and without the native frame-step call. This result concerns the tested integration. The selected implementation uses configured FFmpeg and FFprobe executables with native Windows video surfaces and audio output. No runtime is bundled.
+
+**Viewer.** Check the selected inventory revision and physical file before opening. Decode to memory through pipes using local file input and a read lock. A native owned window presents one or two previews. A common clock displays one-second batches at 24 fps, with a second batch prepared in the background. Preview frames are letterboxed at 480 × 270. Source-frame stepping uses nearby FFprobe presentation timestamps. Repositioning cancels obsolete work. The offset is B minus A. Clamp linked positions to the shared range. Independent seeking selects the active pane. Relinking retains the current difference. Use the first audio stream of the selected file, or mute. An unavailable audio output leaves the picture usable. The separate Open player action honors the configured executable or Windows association. Show in folder asks Explorer to select the file.
+
+**Evidence.** Schema 8 stores versioned quality evidence alongside the visual cache. Reanalyze version 2 samples with the new algorithm. Sample five centered native-resolution 128 × 96 crops at 15%, 32%, 50%, 68% and 85%. Reject low-contrast frames. Estimate detail from edge strength, noise from residuals in flat areas and blocking from excess changes across eight-pixel boundaries. The displayed values are relative indicators. Compare at least three usable samples per copy. A softer higher-resolution picture can indicate an upscale. Resolution and file size alone give no advantage.
+
+**Advice.** Require confirmed comparable footage. Hold conflicts, missing or ambiguous tracks, competing picture and sound advantages, and potential loss of English or forced subtitles for review. For labelled normal English tracks prefer six channels, then stereo, then other layouts. Consider codec and bitrate within a tier. Ignore marked commentary and descriptive audio. Better sound can favor a copy when pictures are comparable. These heuristics cannot verify language, semantic subtitle coverage or source mastering. Keep non-English and exception cases for individual review. Revalidate the displayed evidence before saving a preference. No choice replaces media.
 
 ### Product design and further comparison work
 

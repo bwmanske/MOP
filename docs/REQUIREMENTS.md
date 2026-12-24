@@ -1,8 +1,8 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–3 approved and merged. Phase 4 authorized. Phase 5 and production access remain on hold.
+Status: Phases 1–4 approved and merged. Phase 5 authorized. Phase 6 and production access remain on hold.
 
-Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 work begins with read-only duplicate comparison.
+Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
 
 ## 1. Purpose and scope
@@ -562,4 +562,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 is authorized. Wait for explicit authorization before Phase 5.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phase 5 is authorized. Wait for explicit authorization before Phase 6.

@@ -4,12 +4,19 @@
 #include <atomic>
 
 namespace mop {
+struct Quality {
+    int width=0,height=0,detail=0,noise=0,blocks=0,frames=0;
+    int audio=0,englishSubs=0,forced=0,unknown=0;
+    bool operator==(const Quality& other) const;
+};
+void measurePicture(Quality&,const std::string& gray);
 struct Copy {
     long long file=0, revision=0, bytes=0;
     Text path, role, digest, physical, key, verified, provider, providerId;
     bool conflict=false,held=false,inherited=false;
     long long modified=0,changed=0;
     Text technical,root;
+    Quality quality;
     Text stamp() const;
     bool unchanged(const Copy&) const;
 };
@@ -23,9 +30,12 @@ struct Comparison {
 };
 enum class PairChoice { KeepA, KeepB, Distinct, Defer, Reset };
 Text copyConflict(const Copy&,const Copy&);
+Text recommendation(const Comparison&);
+Text qualityEvidence(const Copy&);
 struct Visual {
     long long milliseconds=0;
     Text technical,frames,dense{};
+    Quality quality{};
 };
 struct Analysis {
     std::atomic<bool> pause{false},yielded{false};

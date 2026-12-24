@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "playback.h"
 #include <future>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -30,6 +31,7 @@ enum Command {
     SelectVideo, RefreshGroup, ClearGroup, Rescore,
     Analyze=450, Reanalyze, PauseVisual, ShowPairs, PrevPair, NextPair,
     KeepFirst, KeepSecond, DistinctPair, DeferPair, ResetPair,
+    PreviewFile=490,ExternalFile,RevealFile,PlayPair,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -645,6 +647,36 @@ struct Window {
         return result+L" · "+std::to_wstring(analyzing->failed.load())+L" skipped";
     }
     bool canReview() const { return available() || (analyzing && storage && storage->ready()); }
+    HWND viewer{};
+    void mediaAction(int id) {
+        if (!canReview()) return;
+        try {
+            Comparison pair;
+            if (id==PlayPair) pair=shown;
+            else pair.a=storage->playable(reviewed);
+            if (id==ExternalFile || id==RevealFile) {
+                if (!openVideo(hwnd,pair.a,saved,id==RevealFile))
+                    warn(L"Unable to open this item. Check the player setting and rescan if the file changed.");
+                return;
+            }
+            if (IsWindow(viewer)) {
+                SetForegroundWindow(viewer);
+                return;
+            }
+            std::function<bool(PairChoice)> choose;
+            if (pair.b.file && !pair.blocked && !pair.pending)
+                choose=[this,pair](PairChoice choice) {
+                    if (!canReview()) return false;
+                    storage->reviewPair(pair,choice);
+                    notice=L"Preference saved. No files changed.";
+                    refresh();
+                    return true;
+                };
+            viewer=preview(hwnd,pair,saved,std::move(choose));
+            if (!viewer) warn(L"Cannot open the playback window.");
+        } catch (const StorageError& e) { warn(e.message); }
+        catch (...) { warn(L"Cannot open the selected video."); }
+    }
     void comparePage() {
         const int x=202,width=w-232,span=(width-16)/2;
         auto read=[&](int id,int left,int y,int size,const Text& text) {
@@ -691,8 +723,9 @@ struct Window {
             auto split=shown.evidence.find(L" · Opening");
             read(484,x,456,width,shown.evidence.substr(0,split));
             if (split!=Text::npos) read(485,x,494,width,shown.evidence.substr(split+3));
+            child(PlayPair,L"Compare video",w-177,545,147,36);
             if (shown.pending) {
-                label(x,545,width,L"Fresh analysis incomplete. Resume to update these samples before deciding.",Bold);
+                label(x,545,width-158,L"Fresh analysis incomplete. Resume to update these samples before deciding.",Bold);
                 return;
             }
             if (!shown.blocked) {
@@ -701,8 +734,9 @@ struct Window {
             }
             child(DistinctPair,L"Mark distinct",x+260,545,145,36);
             child(DeferPair,L"Defer",x+416,545,105,36);
-            if (pairHistory) child(ResetPair,L"Return to review",x+532,545,175,36);
-            label(x,598,width,analyzing?L"Showing completed comparisons. Analysis continues in the background.":L"Preferences are saved for these revisions only. No files will be moved, changed or deleted.",Body,Muted);
+            if (pairHistory) child(ResetPair,L"Reopen",x+532,545,130,36);
+            read(486,x,597,width,recommendation(shown));
+            read(487,x,628,width,L"A   "+qualityEvidence(shown.a)+L"     /     B   "+qualityEvidence(shown.b));
         } catch (const StorageError& e) { label(x,185,width,e.message); }
     }
     void compareAction(int id) {
@@ -826,7 +860,10 @@ struct Window {
             if (reviewed.verified.empty()) child(DeferTitle,L"Defer",left,557,118,34);
             child(SelectVideo,selectedVideos.count(reviewed.file)?L"Deselect file":L"Select file",332,557,142,34);
             label(left,595,width,notice.empty()?storageStatus:notice,Body,Muted);
-            label(left,623,width,L"Lookups send title, year and episode numbers to the provider. Media stays unchanged.",Body,Muted);
+            child(PreviewFile,L"Preview",left,618,120,33);
+            child(ExternalFile,L"Open player",left+130,618,140,33);
+            child(RevealFile,L"Show in folder",left+280,618,155,33);
+            label(left+449,620,width-450,L"Provider lookups send title, year and episode numbers.",Body,Muted);
         } catch (...) { label(205,151,w-252,L"Cannot read titles. Check the inventory and scan again.",Bold,Warning); }
     }
     void titleAction(int id) {
@@ -1348,7 +1385,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 4   ·   Compare",Body,Muted);
+        label(w-200,h-33,185,L"Phase 5   ·   Playback",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -1512,7 +1549,7 @@ struct Window {
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
-            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 4 has no media operations.")) return false;
+            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 5 has no media operations.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
@@ -1645,6 +1682,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=PreviewFile && id<=PlayPair) { mediaAction(id); return; }
         if (id>=Analyze && id<=ResetPair) { compareAction(id); return; }
         if (id>=Identify && id<=ClearGroup) { titleAction(id); return; }
         if (id>=FilesView && id<=FindPath) {
@@ -1907,6 +1945,11 @@ int run(HINSTANCE instance,int show) {
     }
     MSG msg{};
     while (GetMessageW(&msg,nullptr,0,0)>0) {
+        if (app.viewer && (msg.hwnd==app.viewer || IsChild(app.viewer,msg.hwnd))) {
+            if (msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE) PostMessageW(app.viewer,WM_CLOSE,0,0);
+            else if (!IsDialogMessageW(app.viewer,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            continue;
+        }
         if (msg.message==WM_KEYDOWN && (GetKeyState(VK_CONTROL)&0x8000)) {
             if (msg.wParam=='S' && app.page==Preferences) { app.command(Apply,0,nullptr); continue; }
             if (msg.wParam==VK_OEM_COMMA) { app.command(Preferences,0,nullptr); continue; }
