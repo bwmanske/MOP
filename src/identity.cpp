@@ -71,7 +71,7 @@ Evidence parseTitle(const fs::path& path) {
     static const std::wregex quality(LR"([ ._\[-](?:[0-9]{3,4}p|4k|x26[45]|hevc|bluray|web[- .]?dl|hdtv|dvdrip)\b)",std::regex::icase);
     static const std::wregex token(LR"((?:^|[ ._\[-])(?:s([0-9]{1,4})[ ._-]*e|([0-9]{1,4})x)([0-9]{1,4})(?![0-9]))",std::regex::icase);
     static const std::wregex next(LR"(^[ ._-]*e([0-9]{1,4})(?![0-9]))",std::regex::icase);
-    static const std::wregex edition(LR"((director['’]?s cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut))",std::regex::icase);
+    static const std::wregex edition(LR"((director['’]?s cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut|television cut))",std::regex::icase);
     std::wsmatch m;
     if (std::regex_search(name,m,quality)) name=m.prefix().str();
     if (std::regex_search(name,m,token)) {

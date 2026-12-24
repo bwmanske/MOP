@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–4 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification and duplicate comparison. Phase 5 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–5 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -92,6 +92,12 @@ ffmpeg -nostdin -n -i generated\First.mp4 -an -vf "select='lt(t,16)+not(mod(n,2)
 ```
 
 The viewer test covers selection changes, failed seeks and recovery, final frames, offset timestamps, variable frame rates, audio selection and stepping. Audible output needs separate validation.
+
+## Review Phase 6
+
+Open **Library → Coverage → Local review** for offline inventory review. Use **Check Plex** only with an authorized server. Settings reads `PLEX_URL` and `PLEX_TOKEN` from the environment. Use an HTTPS origin or HTTP on loopback. **Settings → Services** can test the connection. A completed coverage check in live mode may request a grouped Plex library refresh for disk-only files. In Dry Run refreshes always require a manual request.
+
+Choose eligible rows and **Save simulation** to persist staging previews. No staging transfers, encodes, Plex replacements or deletions are implemented. The coverage tests use isolated files and simulated server responses. Run `ctest -C Release -R coverage --output-on-failure` in the build directory.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

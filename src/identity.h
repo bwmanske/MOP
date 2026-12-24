@@ -17,6 +17,7 @@ struct Candidate {
     int score=0;
     Text reason;
     bool conflict=false,rejected=false,historical=false;
+    int seasonTotal=0;
 };
 struct Lookup {
     Evidence evidence;

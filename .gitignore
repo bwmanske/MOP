@@ -55,3 +55,6 @@
 !/src/playback.h
 !/src/playback.cpp
 !/tests/playback_tests.cpp
+!/src/coverage.h
+!/src/coverage.cpp
+!/tests/coverage_tests.cpp

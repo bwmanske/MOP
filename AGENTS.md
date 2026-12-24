@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 5 implementation
+## Current phase: Phase 6 implementation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,9 +9,9 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1–4 are approved and merged. Phase 5 is authorized on `feature/phase-5`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 6 without explicit user authorization.
+Phases 1–5 are approved and merged. Phase 6 is authorized on `feature/phase-6`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 7 without explicit user authorization.
 
-Phase 5 covers embedded playback, comparison controls, external review tools and evidence-based quality and upgrade recommendations. Media changes, encoding and Plex replacements remain out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
+Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Media changes, encoding and Plex replacements remain out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

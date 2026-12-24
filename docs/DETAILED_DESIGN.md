@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–4 are approved and merged. Phase 5 is authorized. Phase 6 and production access remain on hold.
+**Phase**  Phases 1–5 are approved and merged. Phase 6 is authorized. Phase 7 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -180,6 +180,16 @@ Use measured outcomes from labeled examples to calibrate confidence. Inputs incl
 **Quality.** Rank only comparable editions. Explain differences in picture detail, compression, noise, genuine resolution, audio and required subtitles. Flag possible upscales. A higher-quality recommendation does not replace the existing file. For combining sources, require explicit approval, compatible scene order and final synchronization checks. A confident constant audio offset can be corrected. Drift suspends work, missing scenes reject the combination and failure offers the best single source.
 
 **Service limits.** Check credential presence without logging values. Cache successful lookups without secrets. Retry transient failures up to three times with increasing waits and provider instructions, then leave unresolved work pending. Suspend an affected connection on authentication failure. Optional OpenRouter starts disabled, requires model selection and receives only a filename and relevant identification facts. Reserve estimated cost against the remaining monthly allowance before concurrent submissions. Defer requests if the cost cannot be bounded. Show spend, warn at 80% and stop at the configured limit ($5 default). Revisit unresolved work after reset. No model suggestion can authorize a write.
+
+### Phase 6 reconciliation and staging previews
+
+**Inputs.** Use the completed inventory within the current scan scope. Prefer verified provider identities and otherwise require accepted title evidence. Match TMDB movies by ID and edition, and TheTVDB series by ID, season and aired episode. Preserve explicit episode numbers in a shared source. Check each Plex drive revision and match it to a server part by path and provider identity. Expand mapped drive paths when possible. Unmatched server paths remain visible for review. An unavailable drive or incomplete server response defers staging decisions.
+
+**Plex.** Read section metadata and paginated movie, show and episode results using the [Plex Media Server API](https://developer.plex.tv/pms/). Join episodes to series by rating key. Keep server results in memory for the current check. Use the token in the request header, disable redirects and restrict HTTP to loopback. Other hosts require HTTPS. A manual refresh requires confirmation. During a live coverage check, group disk-only discoveries into one refresh request per movie or TV section. Wait for a subsequent check before changing verification status.
+
+**Review.** Group rows by movie or series and season. Display individual physical copies, source duplicates, discrepancies and quality guidance. Resolve spelling and file naming before submission. A shared source has one staging path and a separate selection per required episode. Check for competing sources and target collisions across both submitted and previously saved plans. Block changed evidence before saving. Record simulations only in Dry Run.
+
+**Persistence.** Schema 10 adds staging proposals, season totals and Plex connection health. Store selected drafts separately from saved simulations. Match each selection by source file, revision, identity, physical stamp, status and proposed path. Retain the source root and path. Record the reviewed subset and its simulated activity in one transaction. Recheck server coverage to resume selections after restart. No media execution is included.
 
 ## 6. Approval, execution and recovery
 

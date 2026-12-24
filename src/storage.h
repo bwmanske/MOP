@@ -1,7 +1,7 @@
 #pragma once
 #include "scan.h"
 #include "identity.h"
-#include "compare.h"
+#include "coverage.h"
 #include <atomic>
 #include <ctime>
 #include <functional>
@@ -87,8 +87,11 @@ public:
     void applySeries(const TitleReview&,const std::vector<TitleReview>&);
     Text titleCounts() const;
     void titleSettings(const Settings&);
-    Text providerHealth(bool tv) const;
-    void recordProvider(bool tv,bool success);
+    Coverage coverage(const PlexSnapshot&) const;
+    void savePlans(const PlexSnapshot&,const std::vector<Proposal>&,bool defer,bool reject=false);
+    void planDraft(const Proposal* row,bool remove);
+    Text providerHealth(int tv) const;
+    void recordProvider(int tv,bool success);
     void updateTitles(const Settings&);
     std::vector<Comparison> comparisons(bool history=false,bool all=false) const;
     Comparison comparisonAt(bool history,size_t& index,size_t& count) const;

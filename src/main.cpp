@@ -32,6 +32,8 @@ enum Command {
     Analyze=450, Reanalyze, PauseVisual, ShowPairs, PrevPair, NextPair,
     KeepFirst, KeepSecond, DistinctPair, DeferPair, ResetPair,
     PreviewFile=490,ExternalFile,RevealFile,PlayPair,
+    CoverageView=700,BackLibrary,LocalReview,CheckPlex,RefreshPlex,TestPlex,
+    PrevCoverage,NextCoverage,PrevEntry,NextEntry,ReviewItem,PickPlan,DeferPlan,SavePlan,ClearPlan,RejectPlan,FindCoverage,FilterCoverage,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -387,6 +389,9 @@ struct Window {
 
     static Text operation(int id) {
         switch (id) {
+        case CheckPlex: case TestPlex: case LocalReview: return L"Library coverage";
+        case RefreshPlex: return L"Plex refresh";
+        case SavePlan: case DeferPlan: return L"Staging review";
         case Identify: case LookupTitle: return L"Title identification";
         case Rescore: return L"Title confidence update";
         case Analyze: case Reanalyze: return L"Visual comparison";
@@ -464,7 +469,14 @@ struct Window {
         try {
             auto message=task.get();
             storageStatus=message.empty()?L"Database verified":message;
-            if (running!=Maintenance && !wasScan) {
+            if (((running>=LocalReview && running<=SavePlan) || running==RejectPlan) && running!=TestPlex) {
+                selectedPlans.clear();
+                filterRows();
+                if (saved.on(L"dry")) for (auto& row:report.rows) if (!row.draft.empty()) {
+                    auto draftRow=row;draftRow.target=row.draft;selectedPlans[row.key()]=std::move(draftRow);
+                }
+            } else if (running!=TestPlex && running!=Maintenance) { report={};coverageRows.clear();selectedPlans.clear();cursor=0; }
+            if (running!=Maintenance && !wasScan && running!=SavePlan && running!=DeferPlan && running!=RejectPlan) {
                 logEvent(Outcome::Completed,operation(running),message);
                 notice=message;
             }
@@ -664,6 +676,7 @@ struct Window {
                 choose=[this,pair](PairChoice choice) {
                     if (!canReview()) return false;
                     storage->reviewPair(pair,choice);
+                    report={};coverageRows.clear();selectedPlans.clear();
                     notice=L"Preference saved. No files changed.";
                     refresh();
                     return true;
@@ -762,6 +775,7 @@ struct Window {
                 auto choice=id==KeepFirst?PairChoice::KeepA:id==KeepSecond?PairChoice::KeepB:
                     id==DistinctPair?PairChoice::Distinct:id==DeferPair?PairChoice::Defer:PairChoice::Reset;
                 storage->reviewPair(shown,choice);
+                report={};coverageRows.clear();selectedPlans.clear();
                 notice=L"Comparison decision saved";
             }
         } catch (const StorageError& e) { warn(e.message); }
@@ -932,13 +946,14 @@ struct Window {
                 for (auto& row:matches)
                     if (ask(L"Apply "+reviewed.verified+L" to "+row.evidence.filename+L" ("+row.evidence.numbering()+L")?"))
                         chosen.push_back(row);
-                if (!chosen.empty()) storage->applySeries(reviewed,chosen);
+                if (!chosen.empty()) {storage->applySeries(reviewed,chosen);report={};coverageRows.clear();selectedPlans.clear();}
                 notice=std::to_wstring(chosen.size())+L" episode decisions saved";
             } else if (id==ConfirmTitle || id==RejectTitle || id==DeferTitle) {
                 if (id==ConfirmTitle && !ask(L"Confirm "+reviewed.items.at(matchIndex).title+
                     L" for "+reviewed.evidence.filename+L"? This replaces any previous verified title.")) return;
                 storage->decide(reviewed,id==ConfirmTitle?Choice::Confirm:id==DeferTitle?Choice::Defer:
                                 rejectedView?Choice::Reconsider:Choice::Reject,matchIndex);
+                report={};coverageRows.clear();selectedPlans.clear();
                 notice=L"Review decision saved";
                 matchIndex=0; rejectedView=false;
             }
@@ -947,7 +962,202 @@ struct Window {
         catch (...) { warn(L"Unable to finish title review. Check the inventory."); }
     }
 
+    bool coveragePage=false;
+    Coverage report;
+    std::atomic<bool> suppressAutoRefresh{false};
+    Text coverageSearch;
+    int coverageFilter=0;
+    std::vector<Proposal> coverageRows;
+    void filterRows() {
+        coverageRows.clear();
+        for (auto& row:report.rows) {
+            if (coverageFilter==1 && (!row.eligible || !row.decision.empty())) continue;
+            if (coverageFilter==2 && row.decision!=L"Deferred") continue;
+            if (coverageFilter==3 && row.decision!=L"Rejected") continue;
+            if (coverageFilter==4 && row.decision!=L"Planned") continue;
+            if (coverageFilter==5 && row.detail.find(L"Duplicate")==Text::npos) continue;
+            if (coverageFilter==6 && row.status.find(L"upgrade")==Text::npos) continue;
+            coverageRows.push_back(row);
+        }
+        cursor=0;
+    }
+    size_t cursor=0;
+    std::map<Text,Proposal> selectedPlans;
+    void showCoverage() {
+        label(202,65,w-420,L"Library   /   Coverage",Heading,Ink,42);
+        child(BackLibrary,L"Back to inventory",w-218,70,186,34);
+        if (!available()) {
+            label(202,138,w-240,storageStatus,Bold);
+            if (running==CheckPlex || running==LocalReview) child(StopTitles,L"Stop",202,195,110,34);
+            return;
+        }
+        child(LocalReview,L"Local review",202,118,151,34);
+        child(CheckPlex,L"Check Plex",364,118,140,34);
+        child(RefreshPlex,L"Refresh Plex…",515,118,163,34);
+        child(735,coverageSearch,689,119,w-835,31,true);
+        child(FindCoverage,L"Find next",w-135,118,105,34);
+        auto read=[&](int id,int y,const Text& text) {
+            auto c=child(id,text,202,y,w-235,29,true);
+            SendMessageW(c,EM_SETREADONLY,TRUE,0);
+        };
+        read(730,163,report.message.empty()?L"Check Plex to compare server records with scanned drives. Local review stays offline.":report.message);
+        static const wchar_t* filters[]={L"All rows",L"Pending plans",L"Deferred",L"Rejected",L"Planned",L"Duplicates",L"Upgrades"};
+        child(FilterCoverage,L"Filter: "+Text(filters[coverageFilter]),w-248,544,214,38);
+        if (coverageRows.empty()) {
+            label(202,217,w-235,report.rows.empty()?L"Scan Source and Plex folders and identify titles before planning.":L"No items in this filter.",Bold);
+            return;
+        }
+        cursor=std::min(cursor,coverageRows.size()-1);
+        auto& p=coverageRows[cursor];
+        size_t begin=cursor,end=cursor+1;
+        while (begin && coverageRows[begin-1].group==p.group) --begin;
+        while (end<coverageRows.size() && coverageRows[end].group==p.group) ++end;
+        child(PrevCoverage,L"Previous group",202,205,150,33);
+        child(NextCoverage,L"Next group",363,205,139,33);
+        label(519,207,w-550,p.group,Bold);
+        child(PrevEntry,L"Previous",202,248,114,33);
+        child(NextEntry,L"Next",326,248,99,33);
+        label(440,250,w-472,std::to_wstring(cursor-begin+1)+L" of "+std::to_wstring(end-begin)+
+            L"   ·   "+p.source.role+L"   ·   "+p.episode,Bold);
+        read(731,291,p.source.path);
+        read(732,329,p.status+L"   "+p.decision+L"   "+p.confidence+L"   "+p.detail);
+        label(202,367,w-235,p.block.empty()?L"Staging preview   ·   Original extension retained   ·   No files will move":p.block,
+              Bold,p.block.empty()?Muted:Warning);
+        bool allowed=saved.on(L"dry") && p.eligible && !p.target.empty();
+        auto picked=selectedPlans.find(p.key());
+        Text target=picked==selectedPlans.end()?p.target:picked->second.target;
+        read(733,400,target);
+        if (allowed) {
+            label(202,443,147,L"File name",Bold);
+            child(734,fs::path(target).filename().wstring(),354,439,w-387,31,true);
+            child(PickPlan,picked==selectedPlans.end()?L"Select item":L"Remove selection",202,488,171,36);
+        }
+        if (p.source.role==L"Source") child(DeferPlan,L"Defer item",385,488,133,36);
+        if (p.source.role==L"Source") child(RejectPlan,L"Reject item",692,488,140,36);
+        if (p.source.file) child(ReviewItem,L"Review title",532,488,145,36);
+        if (saved.on(L"dry") && !selectedPlans.empty()) {
+            child(SavePlan,L"Save simulation ("+std::to_wstring(selectedPlans.size())+L")",202,544,225,38);
+            child(ClearPlan,L"Clear selection",442,544,171,38);
+        }
+        label(202,601,w-236,saved.on(L"dry")?L"Selections can span groups. Saving rechecks Plex and records a simulation only.":
+            L"Switch to Dry Run to save staging proposals. Live staging is unavailable.",Body,Muted);
+    }
+    void coverageAction(int id) {
+        if (id==BackLibrary) { coveragePage=false;refresh();return; }
+        if (!available()) return;
+        if (id==CoverageView) { coveragePage=true;refresh();return; }
+        if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database()) {
+            warn(L"Restart to use the new Data Folder first.");return;
+        }
+        if (id==ClearPlan) { storage->planDraft(nullptr,true);selectedPlans.clear();refresh();return; }
+        if (id==FilterCoverage) {
+            coverageFilter=(coverageFilter+1)%7;
+            filterRows();refresh();return;
+        }
+        if (id==FindCoverage) {
+            coverageSearch=caption(GetDlgItem(hwnd,735));
+            if (coverageSearch.empty()) {warn(L"Enter a title, status, confidence, path, size or Deferred.");return;}
+            for (size_t i=1;i<=coverageRows.size();++i) {
+                size_t match=(cursor+i)%coverageRows.size();
+                auto& row=coverageRows[match];
+                auto text=row.group+L" "+row.status+L" "+row.episode+L" "+row.source.path+L" "+
+                    row.decision+L" "+row.detail+L" "+row.confidence;
+                if (FindStringOrdinal(FIND_FROMSTART,text.c_str(),-1,coverageSearch.c_str(),-1,TRUE)>=0) {
+                    cursor=match;refresh();return;
+                }
+            }
+            warn(L"No matching coverage row.");return;
+        }
+        std::vector<Proposal> choices;
+        if ((id>=PrevCoverage && id<=DeferPlan) || id==RejectPlan) {
+            if (cursor>=coverageRows.size()) return;
+            auto p=coverageRows[cursor];
+            if (id==PrevCoverage) {
+                while (cursor && coverageRows[cursor-1].group==p.group) --cursor;
+                if (cursor) --cursor;
+                while (cursor && coverageRows[cursor-1].group==coverageRows[cursor].group) --cursor;
+            } else if (id==NextCoverage) {
+                while (cursor<coverageRows.size() && coverageRows[cursor].group==p.group) ++cursor;
+                if (cursor==coverageRows.size()) cursor=0;
+            } else if (id==PrevEntry && cursor) --cursor;
+            else if (id==NextEntry && cursor+1<coverageRows.size()) ++cursor;
+            else if (id==ReviewItem) { page=Review;filterIndex=0;resetTitle(p.source.file); }
+            else if (id==PickPlan && p.eligible && saved.on(L"dry") && !p.target.empty()) {
+                if (selectedPlans.count(p.key())) {
+                    storage->planDraft(&p,true);
+                    selectedPlans.erase(p.key());
+                } else {
+                    auto name=caption(GetDlgItem(hwnd,734));
+                    if (fs::path(name).filename()!=name || name.empty()) {warn(L"Enter a file name only.");return;}
+                    if (p.alternate && !ask(L"Use the alternative edition prefix for this movie?")) {
+                        auto separator=name.find(L" - ");
+                        if (separator!=Text::npos) name.erase(0,separator+3);
+                    }
+                    auto root=fs::path(saved.values.at(parseTitle(p.source.path).tv()?L"TV":L"Movie"));
+                    auto relative=(fs::path(p.target).parent_path()/name).lexically_relative(root).wstring();
+                    auto plain=spelling(relative);
+                    if (plain!=relative && ask(L"Use this spelling?\n"+plain+L"\n\nChoose No to keep:\n"+relative))
+                        relative=plain;
+                    p.target=(root/relative).wstring();
+                    auto issue=destinationIssue(p.target);
+                    if (!issue.empty()) {warn(issue);return;}
+                    if (!p.block.empty() && p.target==p.proposed) {warn(p.block);return;}
+                    storage->planDraft(&p,false);
+                    selectedPlans.emplace(p.key(),p);
+                }
+            } else if (id==DeferPlan || id==RejectPlan) choices.push_back(p);
+            if (id!=DeferPlan && id!=RejectPlan) {refresh();return;}
+        }
+        if (id==SavePlan) {
+            if (!saved.on(L"dry") || selectedPlans.empty()) return;
+            for (auto& entry:selectedPlans) choices.push_back(entry.second);
+            if (!ask(L"Recheck Plex and save "+std::to_wstring(choices.size())+L" simulated staging selections? No media will change.")) return;
+        }
+        if (id==RefreshPlex && !ask(L"Request a scan of the Plex movie and TV libraries now? This contacts Plex even in Dry Run.")) return;
+        stopTitles=false;
+        running=id;
+        suppressAutoRefresh=saved.on(L"dry");
+        storageStatus=L"Checking library records…";
+        task=std::async(std::launch::async,[this,id,settings=saved,dry=saved.on(L"dry"),choices=std::move(choices)] {
+            if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) throw StorageError{L"Cannot start Plex services."};
+            struct Apartment { ~Apartment(){RoUninitialize();} } apartment;
+            PlexSnapshot snapshot;
+            if (id==LocalReview || id==DeferPlan || id==RejectPlan) snapshot.message=L"Local inventory only";
+            else {
+                auto get=plexConnection();
+                snapshot=readPlex(get,[this]{return stopTitles.load();},id==TestPlex || id==RefreshPlex);
+                storage->recordProvider(2,snapshot.complete);
+                if (id==TestPlex) {
+                    if (!snapshot.complete) throw StorageError{snapshot.message};
+                    return snapshot.message;
+                }
+                if (id==RefreshPlex) {
+                    if (!refreshPlex(get,snapshot,dry,true)) throw StorageError{L"Plex refresh unavailable"};
+                    report={};report.message=L"Refresh requested. Check Plex again after the library scan.";
+                    return report.message;
+                }
+            }
+            if (!choices.empty()) {
+                if (stopTitles) throw StorageError{L"Review stopped"};
+                storage->titleSettings(settings);
+                storage->savePlans(snapshot,choices,id==DeferPlan || id==RejectPlan,id==RejectPlan);
+            }
+            auto result=storage->coverage(snapshot);
+            if (id==CheckPlex && !dry && result.unrecognized && result.diskComplete && !stopTitles && !suppressAutoRefresh) {
+                result.message+=refreshPlex(plexConnection(),snapshot,dry,false,[this]{return suppressAutoRefresh || stopTitles;})?
+                    L" · Grouped refresh requested":L" · Refresh unavailable";
+            }
+            if (id==SavePlan) result.message+=L" · Simulation saved";
+            if (id==DeferPlan || id==RejectPlan) result.message+=L" · Review decision saved";
+            report=std::move(result);
+            return report.message;
+        });
+        SetTimer(hwnd,4,200,nullptr);
+        refresh();
+    }
     void library() {
+        if (coveragePage) { showCoverage(); return; }
+        child(CoverageView,L"Coverage",w-366,70,143,36);
         auto locations=scanRoots(saved);
         if (selectedRoot>=int(locations.size())) selectedRoot=-1;
         label(202,63,w-410,L"Library",Heading,Ink,44);
@@ -1277,7 +1487,11 @@ struct Window {
             for (auto key:{L"TMDB_API_KEY",L"TVDB_API_KEY",L"PLEX_URL",L"PLEX_TOKEN",L"OPENROUTER_API_KEY"}) {
                 label(220,y,270,key);
                 label(456,y,90,present(key)?L"Present":L"Missing",Bold);
-                if (y<=253 && available()) {
+                if (y==286 && available()) {
+                    try { label(556,y,w-735,storage->providerHealth(2),Body,Muted); }
+                    catch (...) { label(556,y,220,L"Status unavailable"); }
+                    child(TestPlex,L"Test",w-154,y,94,28);
+                } else if (y<=253 && available()) {
                     try { label(556,y,w-735,storage->providerHealth(y==253),Body,Muted); }
                     catch (...) { label(556,y,220,L"Status unavailable"); }
                     child(y==220?TestMovie:TestTv,L"Test",w-154,y,94,28);
@@ -1381,7 +1595,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs     /     Media operations inactive",Body,Muted);
-        label(w-200,h-33,185,L"Phase 5   ·   Playback",Body,Muted);
+        label(w-200,h-33,185,L"Phase 6   ·   Coverage",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -1522,6 +1736,7 @@ struct Window {
         return saved==draft || ask(L"Discard unsaved settings?");
     }
     void enableDryRun() {
+        suppressAutoRefresh=true;
         // Protection takes effect even when the disk is unavailable.
         saved.values.at(L"dry")=draft.values.at(L"dry")=L"1";
         refresh();
@@ -1545,7 +1760,7 @@ struct Window {
         auto issue=validate(next);
         if (!issue.empty()) { logEvent(Outcome::Failed,operation(Apply),L"Invalid settings or conflicting locations."); warn(issue); return false; }
         if (saved.on(L"dry") && !next.on(L"dry") &&
-            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 5 has no media operations.")) return false;
+            !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Phase 6 permits grouped Plex refreshes during coverage checks. Live file operations remain disabled.")) return false;
         try {
             fs::create_directories(config.parent_path());
             if (fs::exists(config)!=hadConfig || (hadConfig && !(readStartup(config)==disk))) {
@@ -1558,6 +1773,7 @@ struct Window {
             for (auto key:{L"accept",L"recommend",L"candidate"})
                 rescore|=saved.values.at(key)!=next.values.at(key);
             disk=saved=next;
+            report={};coverageRows.clear();selectedPlans.clear();cursor=0;
             notice=L"Settings saved";
             if (storage && outsideMedia(saved,storage->database()))
                 logEvent(Outcome::Completed,L"Settings saved",saved.on(L"dry")?L"Dry Run":L"Live mode");
@@ -1678,6 +1894,12 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=CoverageView && id<=FilterCoverage) {
+            try { coverageAction(id); }
+            catch (const StorageError& e) {warn(e.message);}
+            catch (...) {warn(L"Cannot update coverage. Check storage and folder settings.");}
+            return;
+        }
         if (id>=PreviewFile && id<=PlayPair) { mediaAction(id); return; }
         if (id>=Analyze && id<=ResetPair) { compareAction(id); return; }
         if (id>=Identify && id<=ClearGroup) { titleAction(id); return; }

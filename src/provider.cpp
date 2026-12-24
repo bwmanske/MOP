@@ -1,4 +1,4 @@
-#include "identity.h"
+#include "coverage.h"
 #include <winhttp.h>
 #include <wincodec.h>
 // The Windows SDK's C++17 projection includes the legacy coroutine header.
@@ -25,13 +25,14 @@ struct Handle {
     HINTERNET h;
     ~Handle(){ if (h) WinHttpCloseHandle(h); }
 };
-Response download(const Text& host,const Text& path,const Text& headers,const Text& body,std::string* image) {
+Response download(const Text& host,const Text& path,const Text& headers,const Text& body,std::string* image,
+                  INTERNET_PORT port=INTERNET_DEFAULT_HTTPS_PORT,bool secure=true) {
     Handle session{WinHttpOpen(L"MOP/1.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
     if (!session.h || !WinHttpSetTimeouts(session.h,5000,5000,8000,10000)) return {};
-    Handle conn{WinHttpConnect(session.h,host.c_str(),INTERNET_DEFAULT_HTTPS_PORT,0)};
+    Handle conn{WinHttpConnect(session.h,host.c_str(),port,0)};
     if (!conn.h) return {};
     Handle req{WinHttpOpenRequest(conn.h,body.empty()?L"GET":L"POST",path.c_str(),nullptr,
-                                  nullptr,nullptr,WINHTTP_FLAG_SECURE|WINHTTP_FLAG_ESCAPE_DISABLE)};
+                                  nullptr,nullptr,(secure?WINHTTP_FLAG_SECURE:0)|WINHTTP_FLAG_ESCAPE_DISABLE)};
     DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES;
     if (!req.h || !WinHttpSetOption(req.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled))) return {};
     auto bytes=winrt::to_string(body);
@@ -108,6 +109,7 @@ struct Client {
         token=field(fetch(true,L"/v4/login",Text(auth.Stringify())).GetNamedObject(L"data"),L"token");
         if (token.empty()) throw Failure{L"TheTVDB login failed"};
     }
+    std::map<Text,int> totals;
     void episodeList(Candidate& c,const Evidence& e) {
         if (e.ambiguous || e.episodes.empty()) return;
         for (int n:e.episodes) {
@@ -134,6 +136,21 @@ struct Client {
             c.episodes+=L"E"+number+L" "+name+L" ("+field(ep,L"aired").substr(0,4)+L")";
         }
         c.complete=true;
+        if (!e.season) return;
+        auto key=L"/v4/series/"+c.id+L"/episodes/official?page=0&season="+std::to_wstring(e.season);
+        if (!totals.count(key)) {
+            try {
+                auto page=fetch(true,key);
+                auto links=page.GetNamedObject(L"links",nullptr);
+                if (links) {
+                    auto total=field(links,L"total_items");
+                    if (validId(total) && total.size()<=5) totals[key]=std::stoi(total);
+                }
+            } catch (const Failure& f) {
+                if (f.text!=L"No matching provider record") throw;
+            }
+        }
+        c.seasonTotal=totals[key];
     }
     Matches search(const Lookup& q) {
         Matches out;
@@ -210,11 +227,128 @@ Text credential(const wchar_t* key) {
 }
 }
 Provider metadataProvider(Request request,Text movieKey,Text tvKey,Wait wait) {
-    auto client=std::make_shared<Client>(Client{std::move(request),std::move(movieKey),std::move(tvKey),{},std::move(wait)});
+    auto client=std::make_shared<Client>(Client{std::move(request),std::move(movieKey),std::move(tvKey),{},std::move(wait),{}});
     return [client](const Lookup& q){return client->search(q);};
 }
 Provider onlineProvider(Wait wait) {
     return metadataProvider(send,credential(L"TMDB_API_KEY"),credential(L"TVDB_API_KEY"),std::move(wait));
+}
+PlexGet plexConnection() {
+    auto url=credential(L"PLEX_URL"),token=credential(L"PLEX_TOKEN");
+    if (url.empty() || token.empty() || token.find_first_of(L"\r\n")!=Text::npos) return {};
+    URL_COMPONENTS u{};
+    u.dwStructSize=sizeof(u);
+    u.dwHostNameLength=u.dwUserNameLength=u.dwPasswordLength=u.dwUrlPathLength=u.dwExtraInfoLength=DWORD(-1);
+    if (!WinHttpCrackUrl(url.c_str(),0,0,&u) || !u.dwHostNameLength || u.dwUserNameLength ||
+        u.dwPasswordLength || u.dwExtraInfoLength || u.dwUrlPathLength>1) return {};
+    Text host(u.lpszHostName,u.dwHostNameLength);
+    bool secure=u.nScheme==INTERNET_SCHEME_HTTPS;
+    if (!secure && !(u.nScheme==INTERNET_SCHEME_HTTP &&
+        (host==L"localhost" || host==L"127.0.0.1" || host==L"::1"))) return {};
+    return [host,secure,port=u.nPort,token](const Text& path) {
+        if (path.rfind(L"/library/sections",0)!=0) return Response{};
+        return download(host,path,L"Accept: application/json\r\nX-Plex-Client-Identifier: MOP-Windows\r\nX-Plex-Token: "+token+
+                        L"\r\n",{},nullptr,port,secure);
+    };
+}
+PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test) {
+    PlexSnapshot result;
+    if (!get) {
+        result.message=L"Check Plex credentials and server URL. Use HTTPS or loopback HTTP.";
+        return result;
+    }
+    try {
+        auto fetch=[&](const Text& path) {
+            if (stop && stop()) throw Failure{L"Plex check stopped"};
+            auto r=get(path);
+            if (r.status==401 || r.status==403) throw Failure{L"Plex authentication failed"};
+            if (r.status!=200) throw Failure{L"Plex unavailable. Verification deferred."};
+            return JsonObject::Parse(r.body).GetNamedObject(L"MediaContainer");
+        };
+        auto sections=fetch(L"/library/sections");
+        auto list=sections.GetNamedArray(L"Directory",nullptr);
+        if (!list || sections.GetNamedNumber(L"size")!=list.Size()) throw Failure{L"Incomplete Plex library list"};
+        for (auto entry:list) {
+            auto item=entry.GetObject();
+            auto type=field(item,L"type"),id=field(item,L"key");
+            if (type!=L"movie" && type!=L"show") continue;
+            if (!validId(id) || !result.sections.insert(id).second) throw Failure{L"Invalid Plex section"};
+            if (type==L"movie") result.movies=true;
+            else result.shows=true;
+            if (test) continue;
+            std::map<Text,Text> shows;
+            auto load=[&](int kind) {
+                int offset=0,total=-1;
+                for (;;) {
+                    auto data=fetch(L"/library/sections/"+id+L"/all?type="+std::to_wstring(kind)+
+                        L"&includeGuids=1&X-Plex-Container-Size=100&X-Plex-Container-Start="+std::to_wstring(offset));
+                    auto records=data.GetNamedArray(L"Metadata",nullptr);
+                    int count=records?int(records.Size()):0;
+                    auto size=data.GetNamedNumber(L"totalSize");
+                    if (size<0 || size>10000000 || size!=int(size) || (total>=0 && size!=total) ||
+                        data.GetNamedNumber(L"offset",0)!=offset || data.GetNamedNumber(L"size")!=count ||
+                        count+offset>size || (!count && offset<size)) throw Failure{L"Incomplete Plex page"};
+                    total=int(size);
+                    for (int i=0;i<count;++i) {
+                        auto m=records.GetObjectAt(i);
+                        PlexPart p;
+                        p.section=id;
+                        p.title=field(m,kind==4?L"grandparentTitle":L"title");
+                        p.edition=field(m,L"editionTitle");
+                        if (kind==4) {
+                            auto season=field(m,L"parentIndex"),episode=field(m,L"index");
+                            if (!validId(season) || !validId(episode) || season.size()>4 || episode.size()>5)
+                                throw Failure{L"Unresolved Plex episode numbering"};
+                            p.season=std::stoi(season); p.episode=std::stoi(episode);
+                            p.id=shows[field(m,L"grandparentRatingKey")];
+                        } else {
+                            auto ids=m.GetNamedArray(L"Guid",nullptr);
+                            Text prefix=kind==1?L"tmdb://":L"tvdb://";
+                            if (ids) for (auto g:ids) {
+                                auto guid=field(g.GetObject(),L"id");
+                                if (guid.rfind(prefix,0)==0 && validId(guid.substr(prefix.size()))) p.id=guid.substr(prefix.size());
+                            }
+                            if (kind==2) {
+                                auto key=field(m,L"ratingKey");
+                                if (!validId(key)) throw Failure{L"Invalid Plex series key"};
+                                shows[key]=p.id; continue;
+                            }
+                        }
+                        auto media=m.GetNamedArray(L"Media");
+                        if (!media.Size()) throw Failure{L"Plex media details unavailable"};
+                        for (auto version:media) {
+                            auto parts=version.GetObject().GetNamedArray(L"Part");
+                            if (!parts.Size()) throw Failure{L"Missing Plex file information"};
+                            for (auto part:parts) {
+                                p.path=Text(part.GetObject().GetNamedString(L"file"));
+                                if (p.path.empty() || p.path.find(L'\0')!=Text::npos) throw Failure{L"Invalid Plex file path"};
+                                result.parts.push_back(p);
+                            }
+                        }
+                    }
+                    offset+=count;
+                    if (offset==total) break;
+                }
+            };
+            if (type==L"show") { load(2);load(4); }
+            else load(1);
+        }
+        if (result.sections.empty()) throw Failure{L"No accessible Plex movie or TV libraries"};
+        result.complete=true;
+        result.message=test?L"Plex connected":L"Plex checked";
+    } catch (const Failure& f) { result.message=f.text; }
+    catch (...) { result.message=L"Invalid Plex response. Verification deferred."; }
+    if (!result.complete) { result.parts.clear();result.sections.clear(); }
+    return result;
+}
+bool refreshPlex(const PlexGet& get,const PlexSnapshot& data,bool dry,bool manual,const Canceled& cancel) {
+    if (!get || !data.complete || data.sections.empty() || (dry && !manual)) return false;
+    for (auto& id:data.sections) {
+        if (!validId(id) || (cancel && cancel())) return false;
+        auto response=get(L"/library/sections/"+id+L"/refresh");
+        if (response.status<200 || response.status>=300) return false;
+    }
+    return true;
 }
 Text posterPath(const Candidate& item) {
     Text path=item.poster;

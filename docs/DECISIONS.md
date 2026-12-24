@@ -319,3 +319,9 @@ The user approved correcting all eight findings on the existing feature branch. 
 The user approved Phase 4 and its merge into main. Phase 5 is authorized on a new feature branch from main. Include automated quality and upgrade recommendations alongside playback and review tools. Phase 6 requires separate explicit authorization. Production access remains on hold.
 
 The playback implementation uses the configured FFmpeg and FFprobe tools following the local libVLC evaluation. External playback uses the saved player or the Windows file association. Quality guidance is advisory. A keeper preference never authorizes combining tracks, replacing a Plex file or disposing of another copy.
+
+## Phase 6 authorization
+
+The user approved Phase 5 and its merge into main. Phase 6 is authorized on `feature/phase-6` from main. Phase 7 requires separate explicit authorization. Production access remains on hold.
+
+The user approved movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans for Phase 6. Defer live file transfers and encoding. Saving a plan cannot approve a replacement, quarantine, deletion or future execution.

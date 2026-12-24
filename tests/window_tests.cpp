@@ -369,6 +369,17 @@ void testScanUi(const fs::path& exe) {
         click(h,385);
         checkFile(h,film.filename().wstring());
         checkBanner(h,true);
+        click(h,700);
+        CHECK(GetDlgItem(h,703) && GetDlgItem(h,704));
+        click(h,702);
+        for (int i=0;i<250 && !GetDlgItem(h,731);++i) Sleep(20);
+        CHECK(controlText(h,731)==film.wstring() && !GetDlgItem(h,711));
+        CHECK(controlText(h,730).find(L"Local inventory only")!=Text::npos);
+        click(h,717);
+        CHECK(!GetDlgItem(h,731) && GetDlgItem(h,717));
+        for (int i=0;i<6;++i) click(h,717);
+        CHECK(controlText(h,731)==film.wstring());
+        click(h,701);
         click(h,102);
         CHECK(controlText(h,432)==film.wstring());
         CHECK(GetDlgItem(h,490) && GetDlgItem(h,491) && GetDlgItem(h,492));

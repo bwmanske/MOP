@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "playback.h"
 #include <future>
 #include <mutex>
 #include <chrono>
@@ -206,7 +207,17 @@ void installTrackEvidence(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=9) {
+void installPlans(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE staging_plans(plan_key TEXT PRIMARY KEY,identity TEXT,source TEXT,root TEXT,
+            stamp TEXT,proposed TEXT,destination TEXT,status TEXT,choice TEXT,updated INTEGER);
+        CREATE TABLE season_totals(series TEXT,season INTEGER,total INTEGER,PRIMARY KEY(series,season));
+        INSERT OR IGNORE INTO provider_health VALUES(2,0,0);
+        PRAGMA user_version=10;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=10) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -245,6 +256,7 @@ void initialize(Db& db,int version=9) {
     if (version>=7) installReview(db);
     if (version>=8) installQuality(db);
     if (version>=9) installTrackEvidence(db);
+    if (version>=10) installPlans(db);
     tx.commit();
 }
 
@@ -260,7 +272,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=9) {
+Schema referenceSchema(bool decisionsOnly,int version=10) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -277,12 +289,13 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
     static const auto eighth=referenceSchema(false,8);
+    static const auto ninth=referenceSchema(false,9);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -423,7 +436,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"9") {
+        if (version!=L"10") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -432,7 +445,8 @@ struct Storage::State : Db {
             if (version<L"6") installVisual(*this);
             if (version<L"7") installReview(*this);
             if (version<L"8") installQuality(*this);
-            installTrackEvidence(*this);
+            if (version!=L"9") installTrackEvidence(*this);
+            installPlans(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -1915,6 +1929,10 @@ int Storage::identify(const Settings& settings,const Provider& provider,long lon
                 Query insert(*state,"INSERT OR REPLACE INTO candidates VALUES(?,?,?,?,?,?,?,?,?,?)");
                 insert.bind(1,key); insert.bind(2,c.provider); insert.bind(3,c.id); insert.bind(4,c.title);
                 insert.bind(5,c.year); insert.bind(6,c.synopsis); insert.bind(7,c.poster); insert.bind(8,c.alias);
+                if (c.seasonTotal>0 && request.evidence.tv()) {
+                    Query season(*state,"INSERT OR REPLACE INTO season_totals VALUES(?,?,?)");
+                    season.bind(1,c.id);season.bind(2,request.evidence.season);season.bind(3,c.seasonTotal);season.row();
+                }
                 insert.bind(9,c.episodes); insert.bind(10,int(c.complete)); insert.row();
             }
         }
@@ -1991,14 +2009,143 @@ void Storage::decide(const TitleReview& reviewed,Choice action,int index) {
     tx.commit();
 }
 
-Text Storage::providerHealth(bool tv) const {
+Coverage Storage::coverage(const PlexSnapshot& snapshot) const {
+    ensure(ready());
+    bool complete=!active.plex.empty();
+    for (auto& f:active.plex) {
+        Query q(*state,"SELECT 1 FROM scans s JOIN roots r ON r.id=s.root JOIN title_scope t "
+            "ON t.path=r.path AND t.role=r.role WHERE r.role='Plex' AND r.path=? AND s.status='Complete' "
+            "AND s.errors=0 AND s.waiting=0 AND t.rules=substr(s.rules,instr(s.rules,char(10))+1)");
+        q.bind(1,f.at(L"path"));
+        std::error_code error;
+        if (!q.row() || !fs::is_directory(f.at(L"path"),error)) complete=false;
+    }
+    std::vector<MediaItem> items;
+    for (auto& c:copies(*state,false)) {
+        auto row=title(c.file,active);
+        MediaItem item;
+        item.copy=c;item.evidence=row.evidence;
+        if (c.role==L"Plex" && !currentVideo(c)) { item.copy.held=true;complete=false; }
+        if (!row.verified.empty()) {
+            for (auto& candidate:row.items)
+                if (candidate.provider==row.provider && candidate.id==row.providerId && !candidate.rejected)
+                    item.title=candidate;
+            item.title.title=row.verified;item.title.provider=row.provider;item.title.id=row.providerId;
+        } else if (row.status==L"Accepted" && !row.items.empty()) item.title=row.items.front();
+        if (item.title.year.empty()) item.title.year=item.evidence.year;
+        if (item.evidence.tv()) {
+            Query total(*state,"SELECT total FROM season_totals WHERE series=? AND season=?");
+            total.bind(1,item.title.id);total.bind(2,item.evidence.season);
+            if (total.row()) item.total=int(total.number());
+        }
+        items.push_back(std::move(item));
+    }
+    auto result=reconcile(items,comparisons(false,true),snapshot,complete,active);
+    for (auto& p:result.rows) if (p.source.role==L"Source") {
+        Query q(*state,"SELECT source,stamp,proposed,destination,status,choice FROM staging_plans WHERE plan_key=?");
+        q.bind(1,p.key());
+        if (q.row()) {
+            if (q.text()==p.source.path && q.text(1)==p.source.stamp() && q.text(2)==p.target && (q.text(4)==p.status || q.text(5)!=L"Planned")) {
+                p.decision=q.text(5);
+                if (p.decision==L"Planned") p.target=q.text(3);
+            } else p.decision=L"Needs review";
+        }
+        Query draft(*state,"SELECT destination FROM staging_plans WHERE plan_key=? AND source=? AND stamp=? AND proposed=? AND status=?");
+        draft.bind(1,L"draft/"+p.key());draft.bind(2,p.source.path);draft.bind(3,p.source.stamp());
+        draft.bind(4,p.proposed);draft.bind(5,p.status);
+        if (draft.row() && p.eligible) p.draft=draft.text();
+        if (p.eligible && p.block.empty()) {
+            std::error_code ec;
+            if (fs::exists(p.target,ec)) p.block=L"Destination exists · resolve collision";
+            else if (ec) p.block=L"Cannot verify destination";
+        }
+    }
+    return result;
+}
+
+void Storage::planDraft(const Proposal* p,bool remove) {
+    ensure(ready());
+    Transaction tx(*state);
+    if (!p) state->exec("DELETE FROM staging_plans WHERE choice='Draft'");
+    else if (remove) {
+        Query drop(*state,"DELETE FROM staging_plans WHERE plan_key=?");
+        drop.bind(1,L"draft/"+p->key());drop.row();
+    } else {
+        ensure(p->eligible && p->source.role==L"Source" && destinationIssue(p->target).empty());
+        Query q(*state,"INSERT OR REPLACE INTO staging_plans VALUES(?,?,?,?,?,?,?,?,'Draft',?)");
+        q.bind(1,L"draft/"+p->key());q.bind(2,p->identity);q.bind(3,p->source.path);q.bind(4,p->source.root);
+        q.bind(5,p->source.stamp());q.bind(6,p->proposed);q.bind(7,p->target);q.bind(8,p->status);
+        q.bind(9,time(nullptr));q.row();
+    }
+    state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+    tx.commit();
+}
+void Storage::savePlans(const PlexSnapshot& snapshot,const std::vector<Proposal>& selection,bool defer,bool reject) {
+    ensure(ready() && !selection.empty(),L"Select items to review.");
+    ensure(defer || (active.on(L"dry") && locationIssue(active).empty()),L"Use Dry Run and check folder settings.");
+    auto checked=coverage(snapshot);
+    std::map<Text,const Proposal*> current;
+    std::map<Text,Text> keepers,targets,paths;
+    std::set<Text> changing;
+    for (auto& row:selection) changing.insert(row.key());
+    for (auto& p:checked.rows) if (p.source.role==L"Source") {
+        current.emplace(p.key(),&p);
+        if (p.decision==L"Planned" && p.eligible && !changing.count(p.key())) {
+            keepers[p.identity]=p.source.path;
+            targets[locationIdentity(p.target)]=p.source.path;
+            paths[p.source.path]=p.target;
+        }
+    }
+    Transaction tx(*state);
+    for (auto& p:selection) {
+        auto it=current.find(p.key());
+        ensure(it!=current.end() && (defer?it->second->source.unchanged(p.source):it->second->matches(p)) && p.source.role==L"Source" &&
+               currentVideo(p.source),L"Source or coverage changed. Check again.");
+        auto& fresh=*it->second;
+        if (!defer) {
+            ensure(fresh.eligible && !fresh.proposed.empty() && snapshot.complete && checked.diskComplete,
+                   L"Resolve coverage or naming issues before planning.");
+            auto root=fs::path(active.values.at(parseTitle(p.source.path).tv()?L"TV":L"Movie"));
+            auto relative=fs::path(p.target).lexically_relative(root);
+            auto proposed=fs::path(fresh.proposed).parent_path().lexically_relative(root);
+            ensure((relative.parent_path()==proposed || relative.parent_path()==fs::path(spelling(proposed.wstring())) ||
+                    (relative.parent_path().empty() && proposed==L".")) &&
+                destinationIssue(p.target).empty() && !relative.empty() &&
+                relative.begin()->wstring()!=L".." && fs::path(p.target).extension()==fs::path(p.source.path).extension() &&
+                locationIdentity(p.target).rfind(locationIdentity(root.wstring()),0)==0,
+                L"Check the proposed name, extension and destination.");
+            std::error_code ec;
+            ensure(!fs::exists(p.target,ec) && !ec,L"Target exists or cannot be checked.");
+            auto unique=[](auto& map,const Text& key,const Text& value) {
+                auto entry=map.emplace(key,value);
+                return entry.second || entry.first->second==value;
+            };
+            ensure(unique(keepers,p.identity,p.source.path) && unique(targets,locationIdentity(p.target),p.source.path) &&
+                   unique(paths,p.source.path,p.target),L"Choose one source per episode or edition and one target per file.");
+        }
+        Query save(*state,"INSERT OR REPLACE INTO staging_plans VALUES(?,?,?,?,?,?,?,?,?,?)");
+        save.bind(1,p.key());save.bind(2,p.identity);save.bind(3,p.source.path);save.bind(4,p.source.root);
+        save.bind(5,p.source.stamp());
+        save.bind(6,fresh.proposed);
+        save.bind(7,p.target);save.bind(8,p.status);save.bind(9,defer?(reject?L"Rejected":L"Deferred"):L"Planned");
+        save.bind(10,time(nullptr));save.row();
+        Query drop(*state,"DELETE FROM staging_plans WHERE plan_key=?");
+        drop.bind(1,L"draft/"+p.key());drop.row();
+        record(defer?Outcome::Completed:Outcome::Simulated,defer?(reject?L"Review rejected":L"Review deferred"):L"Staging preview",
+               p.episode+L" · "+p.source.path+(defer?Text{}:L" → "+p.target));
+    }
+    state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+    tx.commit();
+}
+
+Text Storage::providerHealth(int tv) const {
     ensure(ready());
     Query q(*state,"SELECT ok,success FROM provider_health WHERE tv=?");
     q.bind(1,tv); ensure(q.row());
     if (!q.number(1)) return q.number()<0?L"Failed · no success yet":L"Not tested";
     return Text(q.number()>0?L"OK · ":L"Failed · last OK ")+displayTime(q.number(1));
 }
-void Storage::recordProvider(bool tv,bool success) {
+void Storage::recordProvider(int tv,bool success) {
     ensure(ready());
     Query q(*state,"UPDATE provider_health SET ok=?1,success=CASE WHEN ?1>0 THEN ?2 ELSE success END WHERE tv=?3");
     q.bind(1,success?1:-1); q.bind(2,time(nullptr)); q.bind(3,tv); q.row();
@@ -2028,7 +2175,7 @@ void Storage::titleSettings(const Settings& settings) {
     setScope(*state,settings);
     active.sources=settings.sources;
     active.plex=settings.plex;
-    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable"})
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();

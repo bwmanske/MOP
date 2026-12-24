@@ -1,6 +1,6 @@
 # MOP — Workflows and screen mockups
 
-**Approved workflows and mockups • Phase 5 playback and quality review**
+**Approved workflows and mockups • Phase 6 coverage and staging review**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
@@ -74,6 +74,16 @@ In Phase 3, select **Review → Identify pending** after scanning. **Filter** cy
 Choose **Select file** on each video, moving between files with **Next file** and **Previous file**. **Refresh selected** requests fresh results for that group and keeps verified decisions intact. **Deselect file** removes the current item. **Clear selection** resets the group. If a selected file has changed, clear the group and select the files again.
 
 **Identify pending** retries an interrupted manual lookup with the original provider and search terms. **Rejected** includes prior rejections for the current revision even after changing searches. Reconsidering a historical entry lets it appear in a later search. It does not confirm a withdrawn record. If a rename changes the episode evidence, inspect the **Review required** filter, search again and confirm the appropriate result.
+
+## Phase 6 desktop workflow
+
+1. Keep **Dry Run** on. In **Library**, scan Source and Plex folders. Identify the titles and resolve ambiguous matches in **Review**. Run **Compare → Analyze / resume** for picture and track evidence.
+2. Open **Library → Coverage**. **Local review** reads the inventory without contacting Plex. **Check Plex** retrieves the server records and checks the scanned drives. **Refresh Plex** asks for confirmation before requesting a server scan. Recheck after that scan finishes.
+3. Step between groups and copies. Use **Filter** to cycle through pending plans, deferred and rejected items, planned items, duplicates and upgrades. **Find next** searches the current filter by title, episode, path, status, confidence or displayed byte count. **Review title** opens the selected inventory item.
+4. Inspect the proposed destination for each missing episode or new movie edition. Edit the filename if necessary. Keep its original extension. **Select item** saves a draft. Recheck Plex after a restart to recover matching selections. **Remove selection** removes one draft. **Clear selection** clears all drafts.
+5. Select other rows as needed and choose **Save simulation**. MOP checks coverage again and records the selection in SQLite and simulated Activity. Select only one copy of each episode or movie edition. A collision or change prevents the batch from being saved. Remove the affected selection and submit the rest. **Defer item** and **Reject item** save review decisions only.
+
+For the example below the Phase 6 selection is episode 02, with a single proposed staging path for the shared source. Boundary selection, live transfers, quarantine and encoding remain future work.
 
 ## Screen 3. Season review
 
@@ -185,4 +195,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–4 are approved and merged. Phase 5 is authorized. Phase 6 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–5 are approved and merged. Phase 6 is authorized. Phase 7 requires separate approval.
