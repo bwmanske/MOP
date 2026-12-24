@@ -659,10 +659,6 @@ struct Window {
                     warn(L"Unable to open this item. Check the player setting and rescan if the file changed.");
                 return;
             }
-            if (IsWindow(viewer)) {
-                SetForegroundWindow(viewer);
-                return;
-            }
             std::function<bool(PairChoice)> choose;
             if (pair.b.file && !pair.blocked && !pair.pending)
                 choose=[this,pair](PairChoice choice) {
@@ -672,7 +668,7 @@ struct Window {
                     refresh();
                     return true;
                 };
-            viewer=preview(hwnd,pair,saved,std::move(choose));
+            viewer=preview(hwnd,pair,saved,std::move(choose),viewer);
             if (!viewer) warn(L"Cannot open the playback window.");
         } catch (const StorageError& e) { warn(e.message); }
         catch (...) { warn(L"Cannot open the selected video."); }

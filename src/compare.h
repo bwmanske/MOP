@@ -7,6 +7,8 @@ namespace mop {
 struct Quality {
     int width=0,height=0,detail=0,noise=0,blocks=0,frames=0;
     int audio=0,englishSubs=0,forced=0,unknown=0;
+    int bitrate=0,full=0,signs=0;
+    Text audioCodec{};
     bool operator==(const Quality& other) const;
 };
 void measurePicture(Quality&,const std::string& gray);

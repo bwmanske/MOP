@@ -90,7 +90,10 @@ void visual(const fs::path& root,bool external) {
     int calls=0;
     Sampler sample=[&](const Copy& c,const Settings& settings,const Canceled& cancel) {
         ++calls;
-        return external?sampleVideo(c,settings,cancel):fixtureFrames(c.path.find(L"Negative")!=Text::npos?7:5);
+        if (external) return sampleVideo(c,settings,cancel);
+        auto v=fixtureFrames(c.path.find(L"Negative")!=Text::npos?7:5);
+        v.quality.audioCodec=L"aac";v.quality.bitrate=192000;v.quality.full=2;v.quality.signs=1;
+        return v;
     };
     {
         Storage db(s); db.open();ScanControl scan;
@@ -129,6 +132,20 @@ void visual(const fs::path& root,bool external) {
         Analysis retry;
         db.analyze(s,retry,false,sample);
         CHECK(calls==9 && db.comparisons(true).size()==1);
+    }
+    if (!external) {
+        auto path=fs::path(s.values.at(L"data"))/L"MOP.sqlite";
+        sqlite3* handle=nullptr;
+        CHECK(sqlite3_open(path.u8string().c_str(),&handle)==SQLITE_OK);
+        CHECK(sqlite3_exec(handle,"UPDATE visual_cache SET algorithm=3",nullptr,nullptr,nullptr)==SQLITE_OK);
+        CHECK(sqlite3_close(handle)==SQLITE_OK);
+        Storage db(s);db.open();
+        CHECK(db.comparisons(true).at(0).a.quality.bitrate==0);
+        Analysis update;db.analyze(s,update,false,sample);
+        auto pair=db.comparisons(true).at(0);
+        CHECK(calls==12 && pair.choice==L"Distinct");
+        auto q=pair.a.quality;
+        CHECK(q.audioCodec==L"aac" && q.bitrate==192000 && q.full==2 && q.signs==1);
     }
 }
 void corrections(const fs::path& root) {

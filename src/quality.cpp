@@ -5,7 +5,8 @@
 namespace mop {
 bool Quality::operator==(const Quality& q) const {
     auto fields=[](const Quality& v) {
-        return std::tie(v.width,v.height,v.detail,v.noise,v.blocks,v.frames,v.audio,v.englishSubs,v.forced,v.unknown);
+        return std::tie(v.width,v.height,v.detail,v.noise,v.blocks,v.frames,v.audio,v.englishSubs,v.forced,v.unknown,
+                        v.bitrate,v.full,v.signs,v.audioCodec);
     };
     return fields(*this)==fields(q);
 }
@@ -70,6 +71,10 @@ Text recommendation(const Comparison& p) {
         return L"Possible upscale or softer source. Inspect the larger copy at native resolution.";
     int picture=better(a,b)?1:better(b,a)?-1:0;
     int audio=a.audio>b.audio?1:b.audio>a.audio?-1:0;
+    // The fallback audio tier groups different channel layouts together.
+    if (!audio && a.audio>=200 && a.bitrate>0 && b.bitrate>0 &&
+        !a.audioCodec.empty() && a.audioCodec==b.audioCodec)
+        audio=a.bitrate>b.bitrate?1:b.bitrate>a.bitrate?-1:0;
     if (picture && audio && picture!=audio) return L"Picture and soundtrack favor different copies. Review both.";
     if (!picture && !audio) return L"No clear upgrade. Compare detail, noise and compression manually.";
     if (!picture && (std::abs(a.detail-b.detail)>40 || std::abs(a.blocks-b.blocks)>60 ||
@@ -78,7 +83,10 @@ Text recommendation(const Comparison& p) {
     bool first=(picture?picture:audio)>0;
     auto& pick=first?a:b;
     auto& other=first?b:a;
-    if (pick.forced<other.forced || pick.englishSubs<other.englishSubs)
+    // A signs-only track cannot establish coverage of an unclassified track.
+    if ((pick.signs && !pick.full && other.englishSubs>other.signs) ||
+        pick.forced<other.forced || pick.englishSubs<other.englishSubs ||
+        pick.full<other.full || pick.signs<other.signs)
         return L"Potential subtitle loss. Check required English and forced tracks.";
     Text reason=picture?L"stronger picture detail without a large noise or blocking penalty":L"preferred English soundtrack";
     if (picture && audio) reason+=L" and preferred English audio";

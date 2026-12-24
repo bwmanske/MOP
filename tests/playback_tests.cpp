@@ -15,9 +15,9 @@ void scoring() {
         "stream|codec_name=subrip|codec_type=subtitle|disposition:forced=1|tag:language=eng\n"
         "format|duration=35.500\n";
     auto info=streamDetails(tracks,3000000);
-    CHECK(info.audio && info.duration==35500 && info.quality.audio==203 && info.quality.forced==1);
+    CHECK(info.audio && info.duration==35500 && info.quality.audio==200 && info.quality.bitrate==192000 && info.quality.forced==1);
     auto normal=tracks.substr(0,tracks.find("Commentary"))+"Main"+tracks.substr(tracks.find("Commentary")+10);
-    CHECK(streamDetails(normal,3000000).quality.audio==310);
+    CHECK(streamDetails(normal,3000000).quality.audio==300);
     Comparison p;
     p.a.digest=L"a"; p.b.digest=L"b";p.a.path=L"Test.mp4";p.b.path=L"Test.mkv";
     p.confirmed=true;p.b.role=L"Plex";
@@ -38,6 +38,55 @@ void scoring() {
     p.blocked=false;p.confirmed=false;CHECK(message().find(L"Consider")==Text::npos);
     Quality q; measurePicture(q,std::string(128*96,'x')); CHECK(q.frames==0);
 }
+void trackAdvice() {
+    auto make=[](std::string audio,std::string sub="Full Dialogue") {
+        auto info=streamDetails("stream|codec_type=video|width=1920|height=1080|codec_name=h264\n"+
+            audio+"\nstream|codec_type=subtitle|tag:language=eng|tag:title="+sub+
+            "\nformat|duration=32.000\n",1000000);
+        info.quality.frames=5;
+        info.quality.detail=900;
+        return info;
+    };
+    Comparison p;
+    p.a.path=L"Test.mp4";p.b.path=L"Test.mkv";p.a.digest=L"a";p.b.digest=L"b";
+    p.b.role=L"Plex";p.confirmed=true;
+    std::string base="stream|codec_type=audio|codec_name=aac|tag:language=eng|channels=";
+    auto stereo=base+"2",surround=base+"6";
+    auto ranks=[&]{return recommendation(p).find(L"Consider")==0;};
+    p.b.quality=make(stereo).quality;
+    for (auto label:{"|tag:title=Director Comments","|disposition:clean_effects=1",
+                     "|disposition:descriptions=1","|tag:title=Audio Description"}) {
+        p.a.quality=make(surround+label).quality;
+        CHECK(!p.a.quality.audio && !ranks());
+        p.a.quality=make(surround+label+"\n"+stereo).quality;
+        CHECK(p.a.quality.audio==200 && !ranks());
+    }
+    auto signs=make(surround,"Signs and Songs");
+    CHECK(signs.tracks.find(L"signs/songs")!=Text::npos);
+    p.a.quality=signs.quality;
+    CHECK(recommendation(p).find(L"subtitle loss")!=Text::npos);
+    p.b.quality=make(stereo,"English").quality;
+    CHECK(!ranks());
+    p.b.quality=make(stereo).quality;
+    p.a.quality=make(surround,"Full Dialog Signs and Songs").quality;
+    CHECK(ranks());
+    p.b.quality=make(stereo,"Signs and Songs").quality;
+    p.a.quality=make(surround).quality;
+    CHECK(!ranks());
+    p.b.quality=make(stereo).quality;
+    p.a.quality=make(stereo).quality;
+    CHECK(!ranks());
+    p.a.quality=make(stereo+"|bit_rate=192000").quality;
+    CHECK(!ranks());
+    std::swap(p.a.quality,p.b.quality);CHECK(!ranks());
+    p.a.quality=make(stereo+"|bit_rate=256000").quality;
+    CHECK(ranks());
+    p.a.quality.audioCodec=L"ac3";CHECK(!ranks());
+    p.a.quality=make(base+"1|bit_rate=256000").quality;
+    p.b.quality=make(base+"8|bit_rate=192000").quality;
+    CHECK(!ranks());
+    CHECK(streamDetails("stream|codec_type=video|duration=32\nformat|duration=42|start_time=10\n",1).duration==32000);
+}
 void timeline(){
     Timeline t;
     t.length[0]=12000;t.length[1]=9000;
@@ -51,8 +100,13 @@ void previewCheck(const Comparison& pair,const Settings& settings) {
     bool saved=false;
     auto owner=CreateWindowW(L"STATIC",L"Test",WS_OVERLAPPED,0,0,640,480,nullptr,nullptr,nullptr,nullptr);
     CHECK(owner);
-    auto viewer=preview(owner,pair,settings,[&](PairChoice p){saved=p==PairChoice::KeepB;return true;});
-    CHECK(viewer);
+    bool obsolete=false;
+    auto solo=pair;solo.b={};
+    auto viewer=preview(owner,solo,settings,{});
+    CHECK(viewer && !GetDlgItem(viewer,1015));
+    auto previous=viewer;
+    viewer=preview(owner,pair,settings,[&](PairChoice){obsolete=true;return true;},previous);
+    CHECK(viewer && GetDlgItem(viewer,1015) && !IsWindowVisible(previous));
     ShowWindow(viewer,SW_HIDE);
     auto wait=[&](auto predicate) {
         auto until=GetTickCount64()+8000;
@@ -71,8 +125,34 @@ void previewCheck(const Comparison& pair,const Settings& settings) {
     auto click=[&](int id) { CHECK(GetDlgItem(viewer,id));SendDlgItemMessageW(viewer,id,BM_CLICK,0,0); };
     auto pos=[&](int i) {return SendDlgItemMessageW(viewer,1014+i,TBM_GETPOS,0,0);};
     wait([&]{return pos(0)>0;});
+    previous=viewer;
+    auto reversed=pair;
+    std::swap(reversed.a,reversed.b);
+    viewer=preview(owner,reversed,settings,[&](PairChoice p){saved=p==PairChoice::KeepB;return true;},previous);
+    CHECK(viewer && !IsWindowVisible(previous));
+    ShowWindow(viewer,SW_HIDE);
+    wait([&]{return pos(0)>0;});
     CHECK(pos(0)==10000 && pos(1)==10000);
     CHECK(caption(1016).find(L"kb/s")!=Text::npos && caption(1017).find(L"kb/s")!=Text::npos);
+    auto enabled=[&]{return IsWindowEnabled(GetDlgItem(viewer,1013));};
+    SendDlgItemMessageW(viewer,1014,TBM_SETPOS,TRUE,100000);
+    SendMessageW(viewer,WM_HSCROLL,TB_ENDTRACK,LPARAM(GetDlgItem(viewer,1014)));
+    CHECK(!enabled());
+    SendMessageW(viewer,WM_COMMAND,1013,0);
+    CHECK(!saved);
+    wait(enabled);
+    CHECK(pos(0)>99000);
+    HANDLE lock=CreateFileW(pair.a.path.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+    CHECK(lock!=INVALID_HANDLE_VALUE);
+    click(1008);
+    click(1000);
+    wait([&]{return caption(1000)==L"Play";});
+    CloseHandle(lock);
+    CHECK(!enabled());
+    SendMessageW(viewer,WM_COMMAND,1013,0);
+    CHECK(!saved);
+    click(1007);
+    wait(enabled);
     click(1005);
     CHECK(pos(1)>pos(0));
     click(1008);CHECK(pos(0)==50000 && pos(1)>50000);
@@ -91,10 +171,10 @@ void previewCheck(const Comparison& pair,const Settings& settings) {
     wait([&]{return pos(0)>frame+4000;});
     CHECK(pos(0)==pos(1));
     click(1000);CHECK(caption(1000)==L"Play");
+    wait(enabled);
     click(1013);
     wait([&]{return !IsWindow(viewer);});
-    CHECK(saved);
-    auto solo=pair;solo.b={};
+    CHECK(saved && !obsolete);
     viewer=preview(owner,solo,settings,{});
     CHECK(viewer);ShowWindow(viewer,SW_HIDE);
     wait([&]{return pos(0)>0;});
@@ -141,6 +221,14 @@ void generated() {
         CHECK(single.frames.size()==pictureBytes);
         auto next=stepVideo(c,s,2000,true,{});
         CHECK(next==2250 && stepVideo(c,s,next,false,{})==2000);
+        auto offGrid=decode(c,s,3200,0,false,{});
+        CHECK(offGrid.timestamp==3000 && offGrid.frames.size()==pictureBytes);
+        CHECK(stepVideo(c,s,3200,true,{})==3250 && stepVideo(c,s,3200,false,{})==2750);
+        CHECK(offGrid.frames!=decode(c,s,3250,0,false,{}).frames);
+        auto last=decode(c,s,31999,0,false,{});
+        CHECK(last.timestamp==31750 && last.frames.size()==pictureBytes);
+        CHECK(decode(c,s,3200,1000,false,{}).frames.substr(0,pictureBytes)==offGrid.frames);
+        CHECK(decode(c,s,31999,1,false,{}).frames==last.frames);
         auto chunk=decode(c,s,12000,1000,false,{});
         CHECK(chunk.frames.size()==24*pictureBytes && chunk.pcm.empty());
         CHECK(chunk.frames.substr(0,pictureBytes)!=single.frames);
@@ -152,6 +240,35 @@ void generated() {
         auto pair=db.comparisons().at(0);
         CHECK(pair.a.quality.frames>=3 && pair.b.quality.frames>=3);
         previewCheck(pair,s);
+        auto offset=dir/L"Shift.mkv";
+        fs::copy_file(fs::current_path()/L"generated/Offset.mkv",offset);
+        fs::last_write_time(offset,initial);
+        auto variable=dir/L"Variable.mkv";
+        fs::copy_file(fs::current_path()/L"generated/Variable.mkv",variable);
+        fs::last_write_time(variable,initial);
+        ScanControl rescan;db.scan(s,ScanMode::Full,-1,rescan);
+        auto lookup=[&](const fs::path& file) {
+            auto id=db.nextTitle(0,false,{});
+            while (id && db.title(id,s).path!=file.wstring()) id=db.nextTitle(id,false,{});
+            CHECK(id);
+            return db.playable(db.title(id,s));
+        };
+        auto vfr=lookup(variable);
+        CHECK(stepVideo(vfr,s,15750,true,{})==16000);
+        CHECK(stepVideo(vfr,s,16250,true,{})==16500);
+        CHECK(stepVideo(vfr,s,16250,false,{})==15750);
+        auto held=decode(vfr,s,16250,0,false,{});
+        CHECK(held.timestamp==16000 && held.frames.size()==pictureBytes);
+        CHECK(decode(vfr,s,16250,1000,false,{}).frames.substr(0,pictureBytes)==held.frames);
+        auto shifted=lookup(offset);
+        auto meta=probeVideo(shifted,s,{});
+        CHECK(meta.start==10 && meta.duration==32000);
+        CHECK(stepVideo(shifted,s,12000,true,{})==12250);
+        CHECK(stepVideo(shifted,s,12000,false,{})==11750);
+        for (int at:{0,3200,12000,31999}) {
+            auto a=decode(c,s,at,0,false,{}),b=decode(shifted,s,at,0,false,{});
+            CHECK(!a.frames.empty() && a.frames==b.frames && a.timestamp==b.timestamp);
+        }
         CHECK(fs::last_write_time(path)==initial && fs::last_write_time(second)==initial);
         std::ofstream(path,std::ios::app)<<"changed";
         CHECK(!currentVideo(c) && decode(c,s,0,0,false,{}).frames.empty());
@@ -170,7 +287,7 @@ int wmain(int argc,wchar_t** argv) try {
         SetEvent(signal);CloseHandle(signal);
         return 0;
     }
-    scoring();timeline();
+    scoring();trackAdvice();timeline();
     if (argc==2 && Text(argv[1])==L"--generated") generated();
     std::cout<<"Playback and quality checks passed\n";
 } catch(const StorageError& e){std::wcerr<<e.message;return 1;}

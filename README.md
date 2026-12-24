@@ -84,7 +84,14 @@ Use isolated synthetic videos and configure local FFmpeg and FFprobe executables
 
 Run **Analyze / resume** to populate picture and track evidence. Recommendations are provisional. Review the actual footage, language requirements and subtitle coverage before deciding. An upgrade recommendation grants no replacement permission.
 
-Run `Release\playback_tests.exe --generated` from the isolated build directory for the optional viewer checks. Use the same fixture layout as the comparison test, with a 32-second silent 192 × 144 MP4 at 4 fps, its 384 × 288 MKV transcode and a separate negative example. The viewer test exercises seeking, offsets, audio selection, stepping and reopening. Audible output needs separate validation.
+Run `Release\playback_tests.exe --generated` from the isolated build directory for the optional viewer checks. Use the same fixture layout as the comparison test, with a 32-second silent 192 × 144 MP4 at 4 fps, its 384 × 288 MKV transcode and a separate negative example. Prepare two more silent fixtures from the synthetic MP4 before running the viewer test.
+
+```powershell
+ffmpeg -nostdin -n -i generated\First.mp4 -an -c:v copy -output_ts_offset 10 generated\Offset.mkv
+ffmpeg -nostdin -n -i generated\First.mp4 -an -vf "select='lt(t,16)+not(mod(n,2))'" -fps_mode vfr -c:v ffv1 generated\Variable.mkv
+```
+
+The viewer test covers selection changes, failed seeks and recovery, final frames, offset timestamps, variable frame rates, audio selection and stepping. Audible output needs separate validation.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

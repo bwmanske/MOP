@@ -196,7 +196,17 @@ void installQuality(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=8) {
+void installTrackEvidence(Db& db) {
+    db.exec(R"sql(
+        ALTER TABLE quality ADD COLUMN bitrate INTEGER;
+        ALTER TABLE quality ADD COLUMN full_dialog INTEGER;
+        ALTER TABLE quality ADD COLUMN signs INTEGER;
+        ALTER TABLE quality ADD COLUMN audio_codec TEXT;
+        PRAGMA user_version=9;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=9) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -234,6 +244,7 @@ void initialize(Db& db,int version=8) {
     if (version>=6) installVisual(db);
     if (version>=7) installReview(db);
     if (version>=8) installQuality(db);
+    if (version>=9) installTrackEvidence(db);
     tx.commit();
 }
 
@@ -249,7 +260,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=8) {
+Schema referenceSchema(bool decisionsOnly,int version=9) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -265,12 +276,13 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto fifth=referenceSchema(false,5);
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
+    static const auto eighth=referenceSchema(false,8);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -411,7 +423,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"8") {
+        if (version!=L"9") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -419,7 +431,8 @@ struct Storage::State : Db {
             if (version<L"5") installTitleContext(*this);
             if (version<L"6") installVisual(*this);
             if (version<L"7") installReview(*this);
-            installQuality(*this);
+            if (version<L"8") installQuality(*this);
+            installTrackEvidence(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -1475,7 +1488,7 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
             Visual v;
             {
                 Query q(worker,"SELECT runtime,technical,substr(frames,1,?2) FROM visual_cache WHERE digest=?1 "
-                               "AND algorithm=3 AND NOT EXISTS(SELECT 1 FROM visual_pending WHERE digest=?1 AND sampled=0)");
+                               "AND algorithm=4 AND NOT EXISTS(SELECT 1 FROM visual_pending WHERE digest=?1 AND sampled=0)");
                 q.bind(1,c.digest); q.bind(2,frameCount*frameSize);
                 if (q.row()) v={q.number(),q.text(1),q.text(2)};
             }
@@ -1491,15 +1504,17 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
                     ++progress.failed;
                     v={};
                 } else {
-                    Query save(worker,"INSERT OR REPLACE INTO visual_cache VALUES(?,3,?,?,?)");
+                    Query save(worker,"INSERT OR REPLACE INTO visual_cache VALUES(?,4,?,?,?)");
                     save.bind(1,c.digest); save.bind(2,v.milliseconds);
                     save.bind(3,v.technical); save.bind(4,v.frames+v.dense); save.row();
-                    Query quality(worker,"INSERT OR REPLACE INTO quality VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+                    Query quality(worker,"INSERT OR REPLACE INTO quality VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
                     quality.bind(1,c.digest);
                     auto& x=v.quality;
                     int column=2;
-                    for (auto value:{x.width,x.height,x.detail,x.noise,x.blocks,x.frames,x.audio,x.englishSubs,x.forced,x.unknown})
+                    for (auto value:{x.width,x.height,x.detail,x.noise,x.blocks,x.frames,x.audio,x.englishSubs,x.forced,x.unknown,
+                                     x.bitrate,x.full,x.signs})
                         quality.bind(column++,value);
+                    quality.bind(column,x.audioCodec);
                     quality.row();
                     Text{}.swap(v.dense);
                 }
@@ -1516,7 +1531,7 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
     policy.values[L"possible"]=L"0";
     policy.values[L"high"]=L"99";
     auto readDense=[&](const Text& digest) {
-        Query q(worker,"SELECT substr(frames,?2) FROM visual_cache WHERE digest=?1 AND algorithm=3");
+        Query q(worker,"SELECT substr(frames,?2) FROM visual_cache WHERE digest=?1 AND algorithm=4");
         q.bind(1,digest); q.bind(2,frameCount*frameSize+1);
         return q.row()?q.text():Text{};
     };
@@ -1564,15 +1579,18 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
         visit(pair);
     };
     for (auto& c:rows) {
-        Query info(*state,"SELECT v.technical,q.width,q.height,q.detail,q.noise,q.blocks,q.frames,q.audio,q.english,q.forced,q.unknown "
-                          "FROM visual_cache v JOIN quality q ON v.digest=q.digest WHERE v.digest=? AND v.algorithm=3");
+        Query info(*state,"SELECT v.technical,q.width,q.height,q.detail,q.noise,q.blocks,q.frames,q.audio,q.english,q.forced,q.unknown,"
+                          "q.bitrate,q.full_dialog,q.signs,q.audio_codec "
+                          "FROM visual_cache v JOIN quality q ON v.digest=q.digest WHERE v.digest=? AND v.algorithm=4");
         info.bind(1,c.digest);
         if (info.row()) {
             c.technical=info.text();
             auto& x=c.quality;
             int column=1;
-            for (auto value:{&x.width,&x.height,&x.detail,&x.noise,&x.blocks,&x.frames,&x.audio,&x.englishSubs,&x.forced,&x.unknown})
+            for (auto value:{&x.width,&x.height,&x.detail,&x.noise,&x.blocks,&x.frames,&x.audio,&x.englishSubs,&x.forced,&x.unknown,
+                             &x.bitrate,&x.full,&x.signs})
                 *value=int(info.number(column++));
+            x.audioCodec=info.text(column);
         }
         byStamp.emplace(c.stamp(),&c);
         groups[c.digest].push_back(&c);

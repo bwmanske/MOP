@@ -103,6 +103,12 @@ struct Viewer {
     Batch display;
     Audio sound;
     bool playing=false,closing=false,loaded=false,queued=false,draining=false;
+    bool validPictures=false,dragging=false;
+    void pictures(bool valid) {
+        validPictures=valid;
+        for (int i=0;i<sides;++i)
+            if (auto button=GetDlgItem(hwnd,PreferA+i)) EnableWindow(button,valid);
+    }
     int step=0;
     ULONGLONG started=0;
     std::future<Batch> job;
@@ -118,9 +124,10 @@ struct Viewer {
         auto flag=std::make_shared<std::atomic<bool>>(false);
         cancel=flag;
         job=std::async(std::launch::async,[flag,target,initial,advance,selected=active,run=playing,
-                                        clips=pair,s=settings,n=sides]() mutable {
+                                        clips=pair,s=settings,n=sides,first=display.info[0],second=display.info[1]]() mutable {
             Canceled stop=[flag]{return flag->load();};
             Batch batch;
+            batch.info[0]=std::move(first); batch.info[1]=std::move(second);
             auto get=[&](int i)->const Copy& {return i?clips.b:clips.a;};
             for (int i=0;initial && i<n;++i) {
                 batch.info[i]=probeVideo(get(i),s,stop);
@@ -131,11 +138,11 @@ struct Viewer {
                 }
             }
             if (initial) target.seek(0,target.remaining()/10);
-            if (advance) target.seek(selected,stepVideo(get(selected),s,target.at[selected],advance>0,stop));
+            if (advance) target.seek(selected,stepVideo(get(selected),s,target.at[selected],advance>0,stop,&batch.info[selected]));
             batch.line=target;
             batch.duration=run?int(std::min(1000LL,target.remaining())):0;
             auto read=[&](int i) {
-                return decode(get(i),s,target.at[i],batch.duration,target.audio==i,stop);
+                return decode(get(i),s,target.at[i],batch.duration,target.audio==i,stop,&batch.info[i]);
             };
             std::future<Segment> other;
             if (n==2) other=std::async(std::launch::async,read,1);
@@ -149,6 +156,7 @@ struct Viewer {
     void request(int advance=0) {
         sound.stop();
         if (cancel) *cancel=true;
+        pictures(false);
         step=advance;
         queued=true;draining=false;started=0;
         status=L"Loading frames…";
@@ -169,6 +177,7 @@ struct Viewer {
             if (!job.valid() || ready) DestroyWindow(hwnd);
             return;
         }
+        if (dragging) return;
         if (queued) {
             if (job.valid() && !ready) return;
             if (ready) job.get();
@@ -192,6 +201,7 @@ struct Viewer {
         if (!ready) return;
         auto batch=job.get();
         if (!batch.error.empty()) {
+            pictures(false);
             status=batch.error;playing=false;captions();InvalidateRect(hwnd,nullptr,FALSE);return;
         }
         if (!loaded) {
@@ -200,7 +210,8 @@ struct Viewer {
                 Text details=batch.info[i].tracks+L" · "+std::to_wstring(copy(i).bytes)+L" bytes";
                 SetDlgItemTextW(hwnd,DetailsA+i,details.c_str());
             }
-        } else for (int i=0;i<sides;++i) batch.info[i]=std::move(display.info[i]);
+        }
+        pictures(true);
         line=batch.line;display=std::move(batch);
         status=playing?L"Playing":L"Paused";
         if (playing) {
@@ -225,6 +236,7 @@ struct Viewer {
         }
         if (!loaded) return;
         if (id==PreferA || id==PreferB) {
+            if (!validPictures) return;
             if (choose && currentVideo(pair.a) && currentVideo(pair.b) &&
                 choose(id==PreferA?PairChoice::KeepA:PairChoice::KeepB)) {
                 PostMessageW(hwnd,WM_CLOSE,0,0);
@@ -234,7 +246,13 @@ struct Viewer {
         int advance=0;
         switch (id) {
         case Play: playing=!playing; break;
-        case Back:case Forward: playing=false; advance=id==Forward?1:-1;break;
+        case Back:case Forward:
+            if (playing && started && validPictures) {
+                auto elapsed=line.at[active]-display.line.at[active];
+                auto frame=elapsed*previewRate/1000;
+                line.seek(active,display.line.at[active]+frame*1000/previewRate);
+            }
+            playing=false; advance=id==Forward?1:-1;break;
         case Link: if (line.linked) line.linked=false;else line.align(line.at[1]-line.at[0]); break;
         case Minus:case Plus:case Reset:
             line.align(id==Reset?0:line.offset+(id==Plus?500:-500));break;
@@ -291,6 +309,7 @@ struct Viewer {
             control(Plus,L"+0.5 s",243,501,105,34);
             control(Reset,L"Reset offset",363,501,135,34);
         }
+        pictures(false);
         launch(line,true); SetTimer(hwnd,1,20,nullptr);
     }
     void paint() {
@@ -311,7 +330,7 @@ struct Viewer {
             auto r=rect(x,40,w,245);
             FillRect(buffer,&r,HBRUSH(GetStockObject(BLACK_BRUSH)));
             auto& bytes=display.data[i].frames;
-            if (!bytes.empty()) {
+            if (validPictures && !bytes.empty()) {
                 auto index=std::min(bytes.size()/pictureBytes-1,
                     size_t(std::max(0LL,line.at[i]-display.line.at[i])*previewRate/1000));
                 BITMAPINFO info{};auto& header=info.bmiHeader;
@@ -324,7 +343,7 @@ struct Viewer {
                 StretchDIBits(buffer,(r.left+r.right-width)/2,(r.top+r.bottom-height)/2,width,height,
                     0,0,previewWidth,previewHeight,bytes.data()+index*pictureBytes,&info,DIB_RGB_COLORS,SRCCOPY);
             }
-            draw(rect(x,289,w,27),stamp(line.at[i])+L"  /  "+stamp(line.length[i])+
+            draw(rect(x,289,w,27),stamp(validPictures && !display.duration?display.data[i].timestamp:line.at[i])+L"  /  "+stamp(line.length[i])+
                 (line.audio==i?L"   ·   Audio selected":L""),accent);
         }
         if (sides==2) {
@@ -362,8 +381,9 @@ LRESULT CALLBACK viewerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 v->active=GetDlgCtrlID(HWND(lp))==SeekB;
                 auto pos=SendMessageW(HWND(lp),TBM_GETPOS,0,0);
                 v->line.seek(v->active,pos*v->line.length[v->active]/100000);
-                if (LOWORD(wp)!=TB_THUMBTRACK) v->request();
-                else {v->playing=false;v->sound.stop();v->started=0;InvalidateRect(hwnd,nullptr,FALSE);}
+                v->dragging=LOWORD(wp)==TB_THUMBTRACK;
+                if (v->dragging) v->playing=false;
+                v->request();
             }
             return 0;
         case WM_CLOSE:
@@ -376,13 +396,18 @@ LRESULT CALLBACK viewerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);delete v;break;
         }
     } catch (...) {
+        v->pictures(false);
         v->playing=false;v->sound.stop();v->status=L"Playback interrupted. Check the external tools and reopen the preview.";
         InvalidateRect(hwnd,nullptr,FALSE);
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 }
-HWND preview(HWND owner,const Comparison& pair,const Settings& settings,std::function<bool(PairChoice)> choose) {
+HWND preview(HWND owner,const Comparison& pair,const Settings& settings,std::function<bool(PairChoice)> choose,HWND previous) {
+    // Retire the old callback before opening a different selection or mode.
+    wchar_t name[64]{};
+    if (previous && GetWindow(previous,GW_OWNER)==owner && GetClassNameW(previous,name,64) &&
+        Text(name)==L"MOP.Playback") SendMessageW(previous,WM_CLOSE,0,0);
     INITCOMMONCONTROLSEX init{sizeof(init),ICC_BAR_CLASSES};
     InitCommonControlsEx(&init);
     WNDCLASSW cls{};cls.lpszClassName=L"MOP.Playback";cls.hInstance=GetModuleHandleW(nullptr);
