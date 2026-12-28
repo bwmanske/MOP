@@ -1085,7 +1085,7 @@ struct Window {
             if (id==AnimePreview) opt.anime=!opt.anime;
             if (id==CartoonPreview) opt.cartoon=!opt.cartoon;
             if (id==SilentPreview) {
-                if (!opt.silent && !ask(L"Confirm this work is silent or has no dialogue? This waives dialogue requirements for this preview.")) return;
+                if (!opt.silent && !ask(L"Confirm this movie edition or episode is silent or has no dialogue? MOP will remember this across scans.")) return;
                 opt.silent=!opt.silent;
             }
             if (id==ForeignPreview) opt.foreign=!opt.foreign;

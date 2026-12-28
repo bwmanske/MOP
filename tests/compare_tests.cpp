@@ -310,7 +310,7 @@ void migrate(const fs::path& root) {
     }
     sqlite3* handle=nullptr;
     CHECK(sqlite3_open(path.u8string().c_str(),&handle)==SQLITE_OK);
-    CHECK(sqlite3_exec(handle,"DROP TABLE encode_previews;DROP TABLE preview_state;DROP TABLE visual_rates;DROP TABLE episode_numbers;DROP TABLE analysis_issues;DROP TABLE staging_integrity;DROP TABLE transfer_folders;DROP TABLE transfer_items;DROP TABLE transfers;DROP TABLE staging_plans;DROP TABLE season_totals;DROP TABLE quality;DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;",
+    CHECK(sqlite3_exec(handle,"DROP TABLE dialogue_exceptions;DROP TABLE preview_context;DROP TABLE encode_previews;DROP TABLE preview_state;DROP TABLE visual_rates;DROP TABLE episode_numbers;DROP TABLE analysis_issues;DROP TABLE staging_integrity;DROP TABLE transfer_folders;DROP TABLE transfer_items;DROP TABLE transfers;DROP TABLE staging_plans;DROP TABLE season_totals;DROP TABLE quality;DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;",
                        nullptr,nullptr,nullptr)==SQLITE_OK);
     CHECK(sqlite3_close(handle)==SQLITE_OK);
     Storage db(s); db.open();

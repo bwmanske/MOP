@@ -363,3 +363,7 @@ For future encoding work, use BHP-720p for cartoon shorts. A title card near 15 
 The user approved Phase 8 and its merge into main. Begin Phase 9 on `feature/phase-9` from main. Phase 10 requires separate explicit authorization.
 
 The user approved encoding plans and preset selection, audio and subtitle selection, output naming and preflight validation, and a persistent Dry Run queue. Test with isolated synthetic fixtures. Live encoding and quarantine remain deferred. The Phase 8 permission for media copies does not authorize additional access.
+
+### Phase 9 pre-merge corrections
+
+The user approved all seven review recommendations. Preserve escaped track titles and exclude commentary and descriptive audio. Treat negative or contradictory subtitle labels and unknown language codes as review items. For English anime audio, keep forced translations selectable when Signs and Songs is absent and leave subtitles off by default. Require container evidence before planning pass-through. Invalidate stale previews after configuration changes. Reuse confirmed silent or no-dialogue exceptions for the same identified movie edition or episode across rescans.

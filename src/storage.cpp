@@ -268,7 +268,38 @@ void installPreviews(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=15) {
+void installPreviewContext(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE preview_context(id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
+        CREATE TABLE dialogue_exceptions(identity TEXT PRIMARY KEY NOT NULL CHECK(length(identity)>0));
+        INSERT OR IGNORE INTO dialogue_exceptions
+            SELECT s.identity FROM staging_plans s JOIN encode_previews e ON e.plan_key=s.plan_key
+            WHERE s.choice='Planned' AND (e.flags & 4)<>0 AND length(s.identity)>0;
+        UPDATE encode_previews SET flags=flags & ~4,output='',summary='',review='';
+        PRAGMA user_version=16;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+
+// Length framing lets paths and preset names contain punctuation. Only persist
+// inputs that affect planning, never provider credentials or unrelated fields.
+Text previewContext(const Settings& s) {
+    Text result;
+    auto append=[&](const Text& value) {result+=std::to_wstring(value.size())+L":"+value;};
+    for (auto key:{L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",
+                   L"HandBrakeCLI",L"FFprobe",L"FFmpeg",L"Movie",L"TV",L"hardware",
+                   L"exclude",L"temporary",L"stable",L"accept",L"recommend",L"candidate"}) {
+        append(key);
+        append(s.values.at(key));
+    }
+    for (auto roots:{&s.sources,&s.plex}) {
+        append(std::to_wstring(roots->size()));
+        for (auto& root:*roots) append(root.at(L"path"));
+    }
+    return result;
+}
+
+void initialize(Db& db,int version=16) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -313,6 +344,7 @@ void initialize(Db& db,int version=15) {
     if (version>=13) installAnalysisIssues(db);
     if (version>=14) installFrameRates(db);
     if (version>=15) installPreviews(db);
+    if (version>=16) installPreviewContext(db);
     tx.commit();
 }
 
@@ -328,7 +360,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=15) {
+Schema referenceSchema(bool decisionsOnly,int version=16) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -345,6 +377,7 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
     static const auto eighth=referenceSchema(false,8);
+    static const auto fifteenth=referenceSchema(false,15);
     static const auto fourteenth=referenceSchema(false,14);
     static const auto thirteenth=referenceSchema(false,13);
     static const auto twelfth=referenceSchema(false,12);
@@ -353,10 +386,10 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto ninth=referenceSchema(false,9);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:version==L"12"?twelfth:version==L"13"?thirteenth:version==L"14"?fourteenth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:version==L"12"?twelfth:version==L"13"?thirteenth:version==L"14"?fourteenth:version==L"15"?fifteenth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12" || version==L"13" || version==L"14" || version==L"15"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12" || version==L"13" || version==L"14" || version==L"15" || version==L"16"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -497,7 +530,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"15") {
+        if (version!=L"16") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -512,7 +545,8 @@ struct Storage::State : Db {
             if (std::stoi(version)<12) installFolders(*this);
             if (std::stoi(version)<13) installAnalysisIssues(*this);
             if (std::stoi(version)<14) installFrameRates(*this);
-            installPreviews(*this);
+            if (std::stoi(version)<15) installPreviews(*this);
+            installPreviewContext(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -2390,13 +2424,14 @@ PreviewQueue Storage::previews() const {
     ensure(ready());
     PreviewQueue queue;
     queue.paused=scalar(*state,"SELECT paused FROM preview_state WHERE id=1")==L"1";
-    Query q(*state,"SELECT e.plan_key,s.source,s.destination,e.output,e.summary,e.review,e.flags,e.original "
+    Query q(*state,"SELECT e.plan_key,s.source,s.destination,e.output,e.summary,e.review,e.flags,e.original,"
+        "EXISTS(SELECT 1 FROM dialogue_exceptions d WHERE d.identity=s.identity) "
         "FROM encode_previews e JOIN staging_plans s ON e.plan_key=s.plan_key WHERE s.choice='Planned' "
         "ORDER BY e.position,e.plan_key");
     while (q.row()) {
         auto flags=q.number(6);
         queue.jobs.push_back({q.text(),q.text(1),q.text(2),q.text(3),q.text(4),q.text(5),
-            {bool(flags&1),bool(flags&2),bool(flags&4),bool(flags&8),q.text(7)}});
+            {bool(flags&1),bool(flags&2),bool(q.number(8)),bool(flags&8),q.text(7)}});
     }
     return queue;
 }
@@ -2416,11 +2451,16 @@ void Storage::changePreview(QueueAction action,const Text& key,const PreviewOpti
                 Query q(*state,"DELETE FROM encode_previews WHERE plan_key=?");
                 q.bind(1,key);q.row();
             } else {
-                ensure(opt.original.empty() || ((opt.original.size()==2 || opt.original.size()==3) &&
-                    opt.original.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz")==Text::npos),
-                    L"Use a lowercase language code matching FFprobe, or leave it blank.");
+                ensure(opt.original.empty() || recognizedLanguage(opt.original),
+                    L"Use a recognized lowercase language code matching FFprobe, or leave it blank.");
+                if (it->options.silent!=opt.silent) {
+                    Query decision(*state,opt.silent?
+                        "INSERT INTO dialogue_exceptions SELECT identity FROM staging_plans WHERE plan_key=?":
+                        "DELETE FROM dialogue_exceptions WHERE identity=(SELECT identity FROM staging_plans WHERE plan_key=?)");
+                    decision.bind(1,key);decision.row();
+                }
                 Query q(*state,"UPDATE encode_previews SET flags=?,original=? WHERE plan_key=?");
-                q.bind(1,opt.anime+2*opt.cartoon+4*opt.silent+8*opt.foreign);
+                q.bind(1,opt.anime+2*opt.cartoon+8*opt.foreign);
                 q.bind(2,opt.original);q.bind(3,key);q.row();
             }
             // Changing editions or target wrappers can affect other jobs' paths.
@@ -2495,6 +2535,8 @@ Text Storage::preflight(const Canceled& stop) {
         if (!plan.review.empty()) ++held;
     }
     Text result=std::to_wstring(queue.jobs.size())+L" simulated · "+std::to_wstring(held)+L" for review";
+    Query context(*state,"INSERT OR REPLACE INTO preview_context VALUES(1,?)");
+    context.bind(1,previewContext(active));context.row();
     record(Outcome::Simulated,L"Encoding preflight",result);
     checkCoverageStop(stop);
     tx.commit();
@@ -2702,14 +2744,16 @@ void Storage::titleSettings(const Settings& settings) {
     active.hosts=settings.hosts;
     active.sources=settings.sources;
     active.plex=settings.plex;
-    for (auto key:{L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"HandBrakeCLI",L"FFprobe",L"Movie",L"TV"}) {
-        if (active.values.at(key)!=settings.values.at(key)) {
-            state->exec("UPDATE encode_previews SET output='',summary='',review=''");
-            state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
-            break;
-        }
+    // Compare with the context that produced the snapshot, including at startup
+    // when active and settings already refer to the same configuration.
+    Query changed(*state,"SELECT 1 FROM preview_context WHERE settings<>?");
+    changed.bind(1,previewContext(settings));
+    if (changed.row()) {
+        state->exec("UPDATE encode_previews SET output='',summary='',review=''");
+        state->exec("DELETE FROM preview_context");
+        state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
     }
-    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"HandBrakeCLI",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"hardware",L"HandBrakeCLI",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();

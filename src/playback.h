@@ -7,7 +7,7 @@ struct StreamInfo {
     long long bitrate=0;
     Text language,codec,layout;
     bool excluded=false,forced=false,full=false,signs=false,sdh=false;
-    bool preferred=false,original=false;
+    bool preferred=false,original=false,ambiguous=false;
 };
 struct Clip {
     long long duration=0;

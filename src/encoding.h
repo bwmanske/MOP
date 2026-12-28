@@ -3,6 +3,7 @@
 #include "playback.h"
 
 namespace mop {
+bool recognizedLanguage(const Text&);
 struct PreviewOptions {
     bool anime=false, cartoon=false, silent=false, foreign=false;
     Text original;

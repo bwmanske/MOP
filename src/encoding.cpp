@@ -9,10 +9,29 @@ void EncodePreview::hold(const Text& message) {
     review+=message;
 }
 namespace {
-bool english(const Text& value) { return value==L"eng" || value==L"en"; }
-bool unknown(const Text& value) {
-    return value.empty() || value==L"und" || value==L"mul" || value==L"zxx" || value.size()>3;
+BOOL CALLBACK collectLanguages(LPWSTR locale,DWORD,LPARAM context) {
+    auto& languages=*reinterpret_cast<std::set<Text>*>(context);
+    for (auto field:{LOCALE_SISO639LANGNAME,LOCALE_SISO639LANGNAME2}) {
+        wchar_t code[8]{};
+        if (GetLocaleInfoEx(locale,field,code,8)>1) languages.emplace(code);
+    }
+    return TRUE;
 }
+}
+bool recognizedLanguage(const Text& value) {
+    if (value.size()<2 || value.size()>3 || value==L"und" || value==L"mul" || value==L"zxx" ||
+        value.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz")!=Text::npos) return false;
+    // Supplement Windows locale codes with common bibliographic aliases.
+    static const auto languages=[] {
+        std::set<Text> codes{L"en",L"eng",L"jpn",L"fra",L"fre",L"ger",L"dut",L"chi",L"cze",L"gre",
+            L"rum",L"wel",L"per",L"ice",L"slo",L"alb",L"arm",L"baq",L"bur",L"geo",L"mac",L"may",L"tib"};
+        EnumSystemLocalesEx(collectLanguages,LOCALE_WINDOWS,reinterpret_cast<LPARAM>(&codes),nullptr);
+        return codes;
+    }();
+    return languages.count(value)!=0;
+}
+namespace {
+bool english(const Text& value) { return value==L"eng" || value==L"en"; }
 bool year(const Text& value) {
     return value.size()==4 && value.find_first_not_of(L"0123456789")==Text::npos;
 }
@@ -22,7 +41,10 @@ Text describe(const StreamInfo& t) {
 const StreamInfo* audio(const Clip& clip,const PreviewOptions& opt,EncodePreview& plan) {
     const StreamInfo* best=nullptr;
     auto rank=[&](const StreamInfo& t) {
-        int language=english(t.language)?3:!opt.original.empty()?(t.language==opt.original?2:0):t.original?2:1;
+        int language=t.original?2:1;
+        if (!opt.original.empty()) language=t.language==opt.original?2:0;
+        if (!recognizedLanguage(t.language)) language=-1;
+        if (english(t.language)) language=3;
         bool surround=t.channels==6 && (t.layout.empty() || t.layout.rfind(L"5.1",0)==0);
         int layout=surround?3:t.channels==2?2:1;
         bool lossless=t.codec==L"flac" || t.codec==L"truehd" || t.codec==L"alac" || t.codec.rfind(L"pcm_",0)==0;
@@ -30,7 +52,7 @@ const StreamInfo* audio(const Clip& clip,const PreviewOptions& opt,EncodePreview
     };
     std::set<Text> languages;
     for (auto& t:clip.sound) if (!t.excluded) {
-        if (!opt.silent && unknown(t.language)) plan.hold(L"Confirm audio language.");
+        if (!opt.silent && !recognizedLanguage(t.language)) plan.hold(L"Confirm audio language.");
         if (t.channels<=0 || t.index<0) plan.hold(L"Check audio layout and stream index.");
         languages.insert(t.language);
         if (!best || rank(t)>rank(*best)) best=&t;
@@ -75,9 +97,13 @@ bool subtitles(const Proposal& p,const Clip& clip,const PreviewOptions& opt,bool
     const StreamInfo *standard=nullptr,*sdh=nullptr,*forced=nullptr,*signs=nullptr;
     std::vector<const StreamInfo*> choices;
     for (auto& t:clip.captions) if (!t.excluded) {
-        if (unknown(t.language)) plan.hold(L"Review unlabelled subtitle language.");
+        if (!recognizedLanguage(t.language)) plan.hold(L"Review unknown subtitle language.");
         if (!english(t.language)) continue;
-        if (t.index<0 || (!t.full && !t.signs && !t.forced) || (t.forced && t.full))
+        if (t.ambiguous || (t.forced && t.full)) {
+            plan.hold(L"Conflicting subtitle labels. Confirm English coverage.");
+            continue;
+        }
+        if (t.index<0 || (!t.full && !t.signs && !t.forced))
             plan.hold(L"Check English subtitle labels and coverage.");
         if (t.forced && !t.full) forced=&t;
         if (t.signs && !t.full) signs=&t;
@@ -89,12 +115,16 @@ bool subtitles(const Proposal& p,const Clip& clip,const PreviewOptions& opt,bool
     }
     auto full=standard?standard:sdh;
     auto primary=dialogue?full:opt.anime?signs:forced;
-    bool missing=(dialogue && !full) || (!dialogue && opt.foreign && !primary);
+    // With English anime audio, only Signs and Songs defaults on. A separate
+    // forced track remains selectable even when that default is unavailable.
+    bool missing=dialogue ? !full : opt.foreign && !primary && !forced;
+    if (opt.anime && !dialogue && opt.foreign && !signs && forced)
+        plan.hold(L"Confirm forced translation coverage. Anime subtitles default off without Signs and Songs.");
     if (missing) externalTrack(p,dialogue,plan);
     size_t retained=0;
     bool unchanged=true;
     for (auto t:choices) {
-        bool keep=t==primary || (opt.anime && (dialogue || t->full || t->signs));
+        bool keep=t==primary || (opt.anime && (dialogue || t->full || t->signs || t->forced));
         if (!keep || (t->sdh && (!dialogue || standard))) continue;
         if (!plan.subtitles.empty()) plan.subtitles+=L", ";
         plan.subtitles+=describe(*t)+(t->full?L" dialogue":L"")+(t->signs?L" signs/songs":L"")+
@@ -167,7 +197,9 @@ EncodePreview planEncode(const Proposal& p,const Clip& clip,const Settings& sett
     bool small=opt.cartoon || (height<=720 && width<=1280);
     bool shrink=height>(small?720:1080) || width>(small?1280:1920);
     bool copy=!p.parts && !shrink && clip.codec==L"h264" && clip.level>0 && clip.level<=41;
-    bool same=clip.container==(mkv?L"mkv":L"mp4") && unchanged &&
+    auto ext=fs::path(p.source.path).extension().wstring();
+    bool wrapperMatches=_wcsicmp(ext.c_str(),mkv?L".mkv":L".mp4")==0 && clip.container==(mkv?L"mkv":L"mp4");
+    bool same=wrapperMatches && unchanged &&
         clip.sound.size()==size_t(selected!=nullptr);
     if (clip.codec==L"h264" && clip.level<=0) plan.hold(L"Confirm H.264 level before choosing stream copy.");
     if (clip.codec.empty()) plan.hold(L"Unknown video codec.");

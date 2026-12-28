@@ -59,7 +59,12 @@ std::string capture(const Text& app,const Text& args,const Canceled& stop,size_t
 }
 Text value(const std::string& line,const std::string& name) {
     auto start=line.find("|"+name+"=");
-    if (start==std::string::npos) start=line.find(":"+name+"=");
+    if (start==std::string::npos) {
+        for (auto prefix:{"|tag:","|disposition:"}) {
+            auto offset=line.find(prefix+name+"=");
+            if (offset!=std::string::npos) {start=offset+std::char_traits<char>::length(prefix)-1;break;}
+        }
+    }
     if (start==std::string::npos) return {};
     start+=name.size()+2;
     auto field=line.substr(start,line.find_first_of("|\r\n",start)-start);
@@ -106,7 +111,7 @@ Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) 
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
     auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:stream=index,level,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
+    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
         L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
@@ -118,6 +123,19 @@ Clip streamDetails(const std::string& data,long long bytes) {
     double videoDuration=0;
     auto& q=v.quality;
     for (std::string line;std::getline(lines,line);) {
+        // Compact output escapes literal separators and backslashes. Keep escaped
+        // pipes inside their field, even when followed by text resembling a tag.
+        size_t out=0;
+        for (size_t i=0;i<line.size();++i) {
+            char ch=line[i];
+            if (ch=='\\' && i+1<line.size()) {
+                ch=line[++i];
+                if (ch=='|') ch='\x1f';
+                else if (ch!='\\') ch=' ';
+            }
+            line[out++]=ch;
+        }
+        line.resize(out);
         auto type=value(line,"codec_type"),codec=value(line,"codec_name"),lang=value(line,"language");
         if (!lang.empty()) CharLowerBuffW(lang.data(),DWORD(lang.size()));
         bool english=lang==L"eng" || lang==L"en";
@@ -138,6 +156,7 @@ Clip streamDetails(const std::string& data,long long bytes) {
         auto title=tag==std::string::npos?std::string{}:line.substr(tag+11);
         auto separator=title.find('|');
         if (separator!=std::string::npos) title.resize(separator);
+        std::replace(title.begin(),title.end(),'\x1f','|');
         Text label;
         if (!title.empty()) {
             wchar_t text[128];
@@ -146,6 +165,9 @@ Clip streamDetails(const std::string& data,long long bytes) {
             if (n) label=L" ["+Text(text,n)+L"]";
         }
         for (char& ch:title) if (ch>='A' && ch<='Z') ch=char(ch+32);
+        for (char& ch:title) if (ch<'a' || ch>'z') ch=' ';
+        title=" "+title+" ";
+        title.erase(std::unique(title.begin(),title.end(),[](char a,char b){return a==' ' && b==' ';}),title.end());
         auto has=[&](const char* term){return title.find(term)!=std::string::npos;};
         if (type==L"video" && (has("burned") || has("burnt") || has("hardsub") || has("hard sub")))
             v.burnInHint=true;
@@ -159,15 +181,16 @@ Clip streamDetails(const std::string& data,long long bytes) {
             v.audio=true;
             bool special=value(line,"comment")==L"1" || value(line,"visual_impaired")==L"1" ||
                 value(line,"clean_effects")==L"1" || value(line,"descriptions")==L"1" ||
-                has("comment") || has("descriptive") || has("audio description") ||
-                has("effects only") || has("effects-only") || has("music and effects") || has("music & effects") || has("m&e");
+                has("comment") || has("descriptive") || has("described") || has("audio description") ||
+                has(" ad ") || has(" dvs ") || has("visual impaired") || has("visually impaired") ||
+                has("effects only") || has("music and effects") || has("music effects") || has(" m e ");
             int channels=_wtoi(value(line,"channels").c_str());
             stream.channels=channels;
             stream.layout=value(line,"channel_layout");
             stream.bitrate=_wtoi64(value(line,"bit_rate").c_str());
             if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS").c_str());
             if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS-eng").c_str());
-            stream.excluded=special || has("described") || has("audio-description") || has("audio descriptive");
+            stream.excluded=special;
             v.sound.push_back(stream);
             if (!special && (lang.empty() || lang==L"und" || !channels)) q.unknown=1;
             if (english && !special && channels) {
@@ -184,13 +207,21 @@ Clip streamDetails(const std::string& data,long long bytes) {
                    (special?L" alternate":L"");
         }
         if (type==L"subtitle") {
-            bool forced=value(line,"forced")==L"1";
-            bool signs=has("signs") || has("songs");
-            bool full=has("full") || has("dialog") || has("sdh");
-            stream.forced=forced || has("forced");
+            bool forced=value(line,"forced")==L"1" || has(" forced ");
+            bool signs=has(" signs ") || has(" songs ");
+            stream.sdh=has(" sdh ") || has("hearing impaired") || value(line,"hearing_impaired")==L"1";
+            bool dialogue=has(" dialogue ") || has(" dialog ");
+            bool full=has(" full ") || dialogue || stream.sdh;
+            bool limited=has("signs only") || has("songs only") || has("only signs") || has("only songs");
+            stream.ambiguous=has(" no ") || has(" not ") || has(" non ") || has(" without ") ||
+                has(" partial ") || has("incomplete") || (full && (limited || forced || (signs && !dialogue)));
+            if (stream.ambiguous) {
+                q.unknown=1;
+                forced=full=signs=false;
+            }
+            stream.forced=forced;
             stream.signs=signs;
-            stream.sdh=has("sdh") || has("hearing impaired") || value(line,"hearing_impaired")==L"1";
-            stream.full=full || stream.sdh;
+            stream.full=full;
             stream.excluded=has("comment") || value(line,"comment")==L"1";
             v.captions.push_back(stream);
             if (english) {
@@ -208,7 +239,13 @@ Clip streamDetails(const std::string& data,long long bytes) {
         }
         if (line.rfind("format|",0)!=0) continue;
         if (line.find("|format_name=matroska")!=std::string::npos) v.container=L"mkv";
-        if (line.find("|format_name=mov,mp4")!=std::string::npos) v.container=L"mp4";
+        // FFprobe reports one demuxer family for QuickTime, MP4 and 3GP.
+        if (line.find("|format_name=mov,mp4")!=std::string::npos) {
+            auto brand=value(line,"major_brand");
+            if (brand==L"isom" || brand==L"mp41" || brand==L"mp42" || brand==L"avc1" ||
+                (brand.size()==4 && brand.substr(0,3)==L"iso" && brand[3]>=L'2' && brand[3]<=L'9'))
+                v.container=L"mp4";
+        }
         auto duration=value(line,"duration");
         double d=wcstod(duration.c_str(),nullptr);
         v.start=wcstod(value(line,"start_time").c_str(),nullptr);

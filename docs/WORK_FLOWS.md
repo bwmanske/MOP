@@ -163,10 +163,10 @@ Return to North Pier. **Review live mode** warns that enabling live operation pe
 
 1. Check **Settings → Encoding** for FFprobe, the HandBrakeCLI path and the four preset names. Set **Encode Destination** under Locations.
 2. In Dry Run, save selected staging previews under **Library → Coverage**. This existing step rechecks Plex. Only selected episodes enter the queue. Saving a draft alone does not add a preview.
-3. Open **Encoding**. Use **Previous** and **Next** to select a job. Set anime or cartoon short preferences, indicate required translations, or confirm that a work has no dialogue. For multiple dubs, enter the original language code reported by FFprobe and select **Save language**.
+3. Open **Encoding**. Use **Previous** and **Next** to select a job. Set anime or cartoon short preferences, indicate required translations, or confirm that a work has no dialogue. For multiple dubs, enter the recognized original language code reported by FFprobe and select **Save language**. A confirmed no-dialogue exception follows that movie edition or episode across rescans, even after a preview is removed. Select **No dialogue** again to revoke it.
 4. Select **Run preflight**. This checks the local inventory and files using the saved coverage decision. It makes no new Plex request. Review the source, proposed staging and output paths, operation, tracks, preset, title, year and any unresolved issues. Recheck Coverage if library contents have changed.
 5. Move jobs earlier, later or to the top. Pausing blocks new preflight runs. **Stop preflight** cancels the current check without publishing partial results. Removing a preview leaves its staging selection intact. Save the selection again to restore the job.
-6. Saved results are snapshots. Repeat the checks after changes. Nothing here creates an output, authorizes a move, or starts an encoder.
+6. Saved results are snapshots. Changing relevant settings clears previous results, including when detected at startup. Repeat preflight after changes to files, installed tools or preset contents. Nothing here creates an output, authorizes a move, or starts an encoder.
 
 ### Future live workflow
 
