@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
+**Phase**  Phases 1–8 are approved and merged. Phase 9 is authorized. Phase 10 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -231,6 +231,18 @@ The desktop worker serializes transfers. Before dispatch it checks current Plex 
 The journal distinguishes approved, waiting, review and staged files. A verified move updates path history, removes the old location from available inventory and writes actual Activity in one transaction. On recovery, reconcile any already published file by identity and digest. If both copies remain, revalidate the original before retiring it. Offline or low-space waits do not consume the three retries. Stop and withdrawal revoke pending approvals. On exit, interrupted transfers remain eligible for revalidation on the next live startup. A temporary sharing violation waits without consuming retries. If a partial disappears from the verified folder, discard the stale reference and restart within the retry budget. A fresh approval skips missing partials. Preserve unowned files. After withdrawal, an explicit published-file review authorizes only that journal entry. Verify the final file alone when the original is gone. When the original remains, recheck both copies and current coverage before retirement. A failed review cannot authorize a later automatic retry.
 
 ## 7. Encoding, track selection and delivery
+
+### Phase 9 implementation
+
+Schema 15 adds an ordered preview queue and a pause flag. Migrate saved Planned staging selections, excluding drafts, live approvals, rejected and deferred rows. Key previews by the existing file revision and episode or edition identity. Save per-job language and content preferences. Preserve the original staging selection when a user removes a preview. Reordering and preflight publication use separate atomic transactions. Record changes as simulations.
+
+The Encoding page runs local preflight on demand in Dry Run. Compare current source identity, revision, path and proposed staging name with saved evidence. FFprobe reads each distinct source once per run. Check output naming, existing files, queue collisions, configured reserve and tool availability. Changes to relevant settings, queue composition or track options invalidate saved results. Preflight uses the saved Plex decision and cannot establish current server coverage.
+
+Preview the eligible operation subject to review. Track numbers refer to input stream indices. Prefer embedded tracks and show matching external candidates only for unmet requirements. Require review of external language, coverage and synchronization. A suffix cannot establish suitability. Preserve the selected episode's position in the entire source when showing fade intervals. Show manual review for actual cut times, uncertain tracks, effective preset options and unverified compatibility. The application never runs HandBrakeCLI or a media writer from this queue.
+
+**Phase 9 validation.** All 15 Release tests passed with the synthetic FFprobe check enabled. The desktop test opened a populated queue, ran preflight, paused the queue and verified the saved preference and source timestamp. No staging or output folder appeared in the preview fixture. Additional comparison and playback checks passed with generated media. No production library or live provider was used.
+
+### Full processing workflow
 
 **Planning.** Expand each approved source into the required episode or movie outputs. Choose the least disruptive compliant operation. Pass through compatible streams if no edit is required. Remux container-only changes. Use HandBrakeCLI for required encodes. Apply output metadata and verify even when video streams are copied. Keep original source files unchanged during processing.
 

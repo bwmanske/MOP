@@ -63,7 +63,7 @@ Text value(const std::string& line,const std::string& name) {
     if (start==std::string::npos) return {};
     start+=name.size()+2;
     auto field=line.substr(start,line.find_first_of("|\r\n",start)-start);
-    if (field.size()>40 || field.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.")!=std::string::npos)
+    if (field.size()>40 || field.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.()")!=std::string::npos)
         return {};
     return Text(field.begin(),field.end());
 }
@@ -106,8 +106,8 @@ Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) 
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
     auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:stream=duration,avg_frame_rate,codec_type,codec_name,width,height,channels,bit_rate:"
-        L"stream_disposition=comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
+    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:stream=index,level,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
+        L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
 }
@@ -119,8 +119,11 @@ Clip streamDetails(const std::string& data,long long bytes) {
     auto& q=v.quality;
     for (std::string line;std::getline(lines,line);) {
         auto type=value(line,"codec_type"),codec=value(line,"codec_name"),lang=value(line,"language");
+        if (!lang.empty()) CharLowerBuffW(lang.data(),DWORD(lang.size()));
         bool english=lang==L"eng" || lang==L"en";
+        if (type==L"video" && value(line,"attached_pic")!=L"1") ++v.videos;
         if (type==L"video" && video.empty() && value(line,"attached_pic")!=L"1") {
+            v.codec=codec; v.level=_wtoi(value(line,"level").c_str());
             v.fpsMilli=frameRate(line);
             videoDuration=wcstod(value(line,"duration").c_str(),nullptr);
             q.width=_wtoi(value(line,"width").c_str()); q.height=_wtoi(value(line,"height").c_str());
@@ -144,6 +147,14 @@ Clip streamDetails(const std::string& data,long long bytes) {
         }
         for (char& ch:title) if (ch>='A' && ch<='Z') ch=char(ch+32);
         auto has=[&](const char* term){return title.find(term)!=std::string::npos;};
+        if (type==L"video" && (has("burned") || has("burnt") || has("hardsub") || has("hard sub")))
+            v.burnInHint=true;
+        StreamInfo stream;
+        auto index=value(line,"index");
+        if (!index.empty()) stream.index=_wtoi(index.c_str());
+        stream.language=lang; stream.codec=codec;
+        stream.preferred=value(line,"default")==L"1";
+        stream.original=value(line,"original")==L"1";
         if (type==L"audio") {
             v.audio=true;
             bool special=value(line,"comment")==L"1" || value(line,"visual_impaired")==L"1" ||
@@ -151,6 +162,13 @@ Clip streamDetails(const std::string& data,long long bytes) {
                 has("comment") || has("descriptive") || has("audio description") ||
                 has("effects only") || has("effects-only") || has("music and effects") || has("music & effects") || has("m&e");
             int channels=_wtoi(value(line,"channels").c_str());
+            stream.channels=channels;
+            stream.layout=value(line,"channel_layout");
+            stream.bitrate=_wtoi64(value(line,"bit_rate").c_str());
+            if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS").c_str());
+            if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS-eng").c_str());
+            stream.excluded=special || has("described") || has("audio-description") || has("audio descriptive");
+            v.sound.push_back(stream);
             if (!special && (lang.empty() || lang==L"und" || !channels)) q.unknown=1;
             if (english && !special && channels) {
                 int rank=channels==6?300:channels==2?200:100;
@@ -169,6 +187,12 @@ Clip streamDetails(const std::string& data,long long bytes) {
             bool forced=value(line,"forced")==L"1";
             bool signs=has("signs") || has("songs");
             bool full=has("full") || has("dialog") || has("sdh");
+            stream.forced=forced || has("forced");
+            stream.signs=signs;
+            stream.sdh=has("sdh") || has("hearing impaired") || value(line,"hearing_impaired")==L"1";
+            stream.full=full || stream.sdh;
+            stream.excluded=has("comment") || value(line,"comment")==L"1";
+            v.captions.push_back(stream);
             if (english) {
                 if (forced) ++q.forced;
                 else {
@@ -183,6 +207,8 @@ Clip streamDetails(const std::string& data,long long bytes) {
                 (full?L" full dialogue":L"")+(signs?L" signs/songs":L"");
         }
         if (line.rfind("format|",0)!=0) continue;
+        if (line.find("|format_name=matroska")!=std::string::npos) v.container=L"mkv";
+        if (line.find("|format_name=mov,mp4")!=std::string::npos) v.container=L"mp4";
         auto duration=value(line,"duration");
         double d=wcstod(duration.c_str(),nullptr);
         v.start=wcstod(value(line,"start_time").c_str(),nullptr);

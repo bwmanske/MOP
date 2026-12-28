@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–7 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 is validating MOP against isolated copies of representative media. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–8 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 tested MOP against isolated copies of representative media. Phase 9 adds a persistent Dry Run queue for reviewing proposed encodes, tracks, output names and preflight issues. Live encoding and quarantine are deferred. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -108,6 +108,19 @@ Use only isolated fixtures. **Live mode can move originals.** In **Library → C
 Configure FFprobe and FFmpeg for staging checks. MOP checks for associated temporary downloads and samples the video and audio before moving the original. A locked file waits. A missing partial restarts within the retry budget. A changed destination folder requires review.
 
 Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
+
+## Review Phase 9
+
+See the [Dry Run queue walkthrough](docs/WORK_FLOWS.md#phase-9-dry-run-preview). The Encoding page simulates saved Coverage selections. Run preflight to inspect proposed tracks, preset, paths and review reasons. Preflight uses local evidence. It cannot execute an encode or approve a transfer.
+
+The encoding_preview test normally uses simulated stream records. For an additional FFprobe check, run these PowerShell commands in an isolated Release build directory with FFmpeg and FFprobe available. The first command creates a short synthetic test input.
+
+```powershell
+ffmpeg -nostdin -v error -n -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i sine=frequency=400 -t 2 -c:v mpeg4 -c:a aac -metadata:s:a:0 language=eng synthetic.mkv
+$env:MOP_SYNTHETIC_PROBE = (Get-Command ffprobe.exe).Source
+ctest -C Release -R encoding_preview --output-on-failure
+Remove-Item Env:MOP_SYNTHETIC_PROBE
+```
 
 ## Review Phase 8
 

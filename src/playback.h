@@ -2,6 +2,13 @@
 #include "compare.h"
 
 namespace mop {
+struct StreamInfo {
+    int index=-1,channels=0;
+    long long bitrate=0;
+    Text language,codec,layout;
+    bool excluded=false,forced=false,full=false,signs=false,sdh=false;
+    bool preferred=false,original=false;
+};
 struct Clip {
     long long duration=0;
     double start=0;
@@ -9,6 +16,10 @@ struct Clip {
     bool audio=false;
     Quality quality;
     int fpsMilli=0;
+    Text codec,container;
+    int level=0,videos=0;
+    bool burnInHint=false;
+    std::vector<StreamInfo> sound,captions;
 };
 constexpr int previewWidth=480,previewHeight=270,previewRate=24;
 constexpr size_t pictureBytes=previewWidth*previewHeight*3;

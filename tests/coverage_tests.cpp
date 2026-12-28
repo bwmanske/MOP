@@ -157,6 +157,9 @@ void seasonWorkflow(const fs::path& root) {
     try {db.savePlans(snap,both,false);} catch (const StorageError&) {rejected=true;}
     CHECK(rejected && db.events(0,10,true).empty());
     db.savePlans(snap,{missing},false);
+    CHECK(db.previews().jobs.size()==1 && db.previews().jobs.front().key==missing.key());
+    CHECK(missing.number==L"S01e02" && missing.interval==2 && missing.parts==3);
+    CHECK(missing.airYear==L"2020" && missing.episodeName==L"The Beacon");
     CHECK(db.events(0,10,true).size()==1 && find(db.coverage(snap),L"E02").decision==L"Planned");
     CHECK(fs::exists(pack) && !fs::exists(stage));
     snap.parts[0].episode=2;
@@ -226,12 +229,21 @@ void persist(const fs::path& root) {
         CHECK(find(db.coverage(server)).draft.empty());
         CHECK(!fs::exists(dest) && fs::file_size(file)==9);
         CHECK(!db.events(0,10,true).empty());
+        CHECK(db.preflight().find(L"1 simulated")!=Text::npos);
+        CHECK(db.previews().jobs.front().review.find(L"FFprobe")!=Text::npos);
+        db.changePreview(QueueAction::Pause);
         db.recordProvider(2,true);
     }
     Storage db(settings);db.open();
+    CHECK(db.previews().paused && db.previews().jobs.size()==1);
+    bool paused=false;
+    try {db.preflight();} catch (const StorageError&) {paused=true;}
+    CHECK(paused);
+    db.changePreview(QueueAction::Resume);
     auto p=find(db.coverage(server));
     CHECK(p.decision==L"Planned" && db.providerHealth(2).find(L"OK")==0);
     db.savePlans({}, {p},true);
+    CHECK(db.previews().jobs.empty());
     CHECK(find(db.coverage(server)).decision==L"Deferred");
     db.savePlans({}, {p},true,true);
     CHECK(find(db.coverage(server)).decision==L"Rejected");
@@ -256,6 +268,8 @@ void persist(const fs::path& root) {
     CHECK(blocked.draft.empty() && blocked.decision==L"Needs review");
     db.planDraft(&p,false);
     std::ofstream(file,std::ios::app)<<"changed";
+    db.preflight();
+    CHECK(db.previews().jobs.front().review.find(L"changed")!=Text::npos);
     auto altered=find(db.coverage(server));
     CHECK(!altered.eligible && altered.decision==L"Needs review" && altered.draft.empty());
     bool stale=false;

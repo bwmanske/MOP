@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
+Status: Phases 1–8 are approved and merged. Phase 9 is authorized. Phase 10 requires separate explicit approval.
 
 Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations. Phase 6 covers movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
@@ -333,6 +333,10 @@ Use `Specials` for specials after encoding. Retain four-digit year-based seasons
 
 ## 9. Encoding
 
+### Phase 9 scope
+
+Plan encodes, select presets and tracks, preview final output names and check for problems in a persistent Dry Run queue. Use synthetic fixtures for validation. Do not launch live encoding or quarantine. The execution and delivery requirements below describe future work.
+
 ### Queue, verification and delivery
 
 - MediaOrganizer manages the encoding queue and automatically launches HandBrakeCLI for approved jobs that require encoding outside Dry Run.
@@ -562,4 +566,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 starts with isolated copies. The read-only media authorization covers preparing and verifying the test collection. Wait for explicit authorization before Phase 9.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phase 9 is authorized. Wait for explicit authorization before Phase 10.

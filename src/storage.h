@@ -2,6 +2,7 @@
 #include "scan.h"
 #include "identity.h"
 #include "coverage.h"
+#include "encoding.h"
 #include "staging.h"
 #include <atomic>
 #include <ctime>
@@ -97,6 +98,9 @@ public:
     Coverage coverage(const PlexSnapshot&,const Canceled& stop={}) const;
     void savePlans(const PlexSnapshot&,const std::vector<Proposal>&,bool defer,bool reject=false);
     void approveStaging(const PlexSnapshot&,const std::vector<Proposal>&);
+    PreviewQueue previews() const;
+    void changePreview(QueueAction,const Text& key={},const PreviewOptions& options={});
+    Text preflight(const Canceled& stop={});
     bool pendingTransfers() const;
     Transfer transferAt(size_t& index,size_t& count) const;
     Text runTransfers(const PlexSnapshot&,const Canceled& stop={},long long recovery=0,

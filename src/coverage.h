@@ -28,6 +28,9 @@ struct MediaItem {
 struct Proposal {
     Copy source;
     Text group,identity,episode,status,detail,target,decision,block,proposed,draft,confidence,draftIssue;
+    Text seriesName,releaseYear,editionName,episodeName,airYear,number,seasonFolder;
+    int interval=0,parts=0;
+    bool identified=false;
     bool alternate=false;
     bool eligible=false;
     Text key() const;
@@ -40,6 +43,7 @@ struct Coverage {
 };
 Coverage reconcile(const std::vector<MediaItem>&,const std::vector<Comparison>&,
                    const PlexSnapshot&,bool diskComplete,const Settings&,const Canceled& stop={});
+Text cleanMediaName(Text);
 Text spelling(const Text&);
 Text destinationIssue(const Text&);
 }

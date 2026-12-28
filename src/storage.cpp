@@ -255,7 +255,20 @@ void installFrameRates(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=14) {
+void installPreviews(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE preview_state(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL);
+        INSERT INTO preview_state VALUES(1,0);
+        CREATE TABLE encode_previews(plan_key TEXT PRIMARY KEY, position INTEGER NOT NULL,
+            flags INTEGER NOT NULL DEFAULT 0, original TEXT NOT NULL DEFAULT '',
+            output TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '');
+        INSERT INTO encode_previews(plan_key,position)
+            SELECT plan_key,rowid FROM staging_plans WHERE choice='Planned';
+        PRAGMA user_version=15;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=15) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -299,6 +312,7 @@ void initialize(Db& db,int version=14) {
     if (version>=12) installFolders(db);
     if (version>=13) installAnalysisIssues(db);
     if (version>=14) installFrameRates(db);
+    if (version>=15) installPreviews(db);
     tx.commit();
 }
 
@@ -314,7 +328,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=14) {
+Schema referenceSchema(bool decisionsOnly,int version=15) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -331,6 +345,7 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
     static const auto eighth=referenceSchema(false,8);
+    static const auto fourteenth=referenceSchema(false,14);
     static const auto thirteenth=referenceSchema(false,13);
     static const auto twelfth=referenceSchema(false,12);
     static const auto eleventh=referenceSchema(false,11);
@@ -338,10 +353,10 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto ninth=referenceSchema(false,9);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:version==L"12"?twelfth:version==L"13"?thirteenth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:version==L"12"?twelfth:version==L"13"?thirteenth:version==L"14"?fourteenth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12" || version==L"13" || version==L"14"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12" || version==L"13" || version==L"14" || version==L"15"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -482,7 +497,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"14") {
+        if (version!=L"15") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -496,7 +511,8 @@ struct Storage::State : Db {
             if (std::stoi(version)<11) installTransfers(*this);
             if (std::stoi(version)<12) installFolders(*this);
             if (std::stoi(version)<13) installAnalysisIssues(*this);
-            installFrameRates(*this);
+            if (std::stoi(version)<14) installFrameRates(*this);
+            installPreviews(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -2357,6 +2373,10 @@ void Storage::submit(const PlexSnapshot& snapshot,const std::vector<Proposal>& s
         save.bind(6,fresh.proposed);
         save.bind(7,p.target);save.bind(8,p.status);save.bind(9,defer?(reject?L"Rejected":L"Deferred"):L"Planned");
         save.bind(10,time(nullptr));save.row();
+        Query queue(*state,defer?"DELETE FROM encode_previews WHERE plan_key=?":
+            "INSERT OR IGNORE INTO encode_previews(plan_key,position) SELECT ?,coalesce(max(position),0)+1 FROM encode_previews");
+        queue.bind(1,p.key());queue.row();
+        state->exec("UPDATE encode_previews SET output='',summary='',review=''");
         Query drop(*state,"DELETE FROM staging_plans WHERE plan_key=?");
         drop.bind(1,Text(active.on(L"dry")?L"draft/":L"live/")+p.key());drop.row();
         record(defer?Outcome::Completed:Outcome::Simulated,defer?(reject?L"Review rejected":L"Review deferred"):L"Staging preview",
@@ -2364,6 +2384,121 @@ void Storage::submit(const PlexSnapshot& snapshot,const std::vector<Proposal>& s
     }
     state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
     tx.commit();
+}
+
+PreviewQueue Storage::previews() const {
+    ensure(ready());
+    PreviewQueue queue;
+    queue.paused=scalar(*state,"SELECT paused FROM preview_state WHERE id=1")==L"1";
+    Query q(*state,"SELECT e.plan_key,s.source,s.destination,e.output,e.summary,e.review,e.flags,e.original "
+        "FROM encode_previews e JOIN staging_plans s ON e.plan_key=s.plan_key WHERE s.choice='Planned' "
+        "ORDER BY e.position,e.plan_key");
+    while (q.row()) {
+        auto flags=q.number(6);
+        queue.jobs.push_back({q.text(),q.text(1),q.text(2),q.text(3),q.text(4),q.text(5),
+            {bool(flags&1),bool(flags&2),bool(flags&4),bool(flags&8),q.text(7)}});
+    }
+    return queue;
+}
+
+void Storage::changePreview(QueueAction action,const Text& key,const PreviewOptions& opt) {
+    ensure(ready() && active.on(L"dry"),L"Switch to Dry Run to edit simulations.");
+    Transaction tx(*state);
+    if (action==QueueAction::Pause || action==QueueAction::Resume) {
+        Query q(*state,"UPDATE preview_state SET paused=? WHERE id=1");
+        q.bind(1,action==QueueAction::Pause);q.row();
+    } else {
+        auto jobs=previews().jobs;
+        auto it=std::find_if(jobs.begin(),jobs.end(),[&](auto& j){return j.key==key;});
+        ensure(it!=jobs.end(),L"Refresh the queue.");
+        if (action==QueueAction::Remove || action==QueueAction::Options) {
+            if (action==QueueAction::Remove) {
+                Query q(*state,"DELETE FROM encode_previews WHERE plan_key=?");
+                q.bind(1,key);q.row();
+            } else {
+                ensure(opt.original.empty() || ((opt.original.size()==2 || opt.original.size()==3) &&
+                    opt.original.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz")==Text::npos),
+                    L"Use a lowercase language code matching FFprobe, or leave it blank.");
+                Query q(*state,"UPDATE encode_previews SET flags=?,original=? WHERE plan_key=?");
+                q.bind(1,opt.anime+2*opt.cartoon+4*opt.silent+8*opt.foreign);
+                q.bind(2,opt.original);q.bind(3,key);q.row();
+            }
+            // Changing editions or target wrappers can affect other jobs' paths.
+            state->exec("UPDATE encode_previews SET output='',summary='',review=''");
+        } else {
+            if (action==QueueAction::Earlier && it!=jobs.begin()) std::iter_swap(it,it-1);
+            if (action==QueueAction::Later && it+1!=jobs.end()) std::iter_swap(it,it+1);
+            if (action==QueueAction::First) std::rotate(jobs.begin(),it,it+1);
+            int position=0;
+            for (auto& job:jobs) {
+                Query q(*state,"UPDATE encode_previews SET position=? WHERE plan_key=?");
+                q.bind(1,++position);q.bind(2,job.key);q.row();
+            }
+        }
+    }
+    record(Outcome::Simulated,L"Encoding queue",L"Updated preview settings or order");
+    tx.commit();
+}
+
+Text Storage::preflight(const Canceled& stop) {
+    ensure(ready() && active.on(L"dry") && safeScope(active) && locationIssue(active).empty(),
+           L"Check Dry Run and folder settings.");
+    auto queue=previews();
+    ensure(!queue.paused && !queue.jobs.empty(),L"Resume the preview queue or save Dry Run selections in Coverage.");
+    // Reuse the saved Plex decision. No server, staging operation or encoder is invoked here.
+    auto local=coverage({},stop);
+    std::map<Text,const Proposal*> rows;
+    for (auto& row:local.rows) if (row.source.role==L"Source") rows.emplace(row.key(),&row);
+    std::map<Text,std::set<Text>> editions;
+    std::map<Text,const Proposal*> valid;
+    for (auto& j:queue.jobs) {
+        auto it=rows.find(j.key);
+        if (it==rows.end()) continue;
+        auto& p=*it->second;
+        Query check(*state,"SELECT stamp,proposed FROM staging_plans WHERE plan_key=?");
+        check.bind(1,j.key);
+        if (!p.identified || p.source.path!=j.source || !check.row() ||
+            check.text()!=p.source.stamp() || check.text(1)!=p.proposed || !currentVideo(p.source)) continue;
+        valid.emplace(j.key,&p);
+        if (!p.parts) editions[p.group].insert(p.editionName);
+    }
+    std::map<Text,Clip> clips;
+    std::map<Text,EncodePreview> plans;
+    std::map<Text,int> outputs;
+    for (auto& j:queue.jobs) {
+        checkCoverageStop(stop);
+        auto& plan=plans[j.key];
+        if (!valid.count(j.key)) {plan.hold(L"Source or identification changed. Recheck Coverage.");continue;}
+        auto& p=*valid.at(j.key);
+        auto [it,first]=clips.try_emplace(j.source);
+        if (first) it->second=probeVideo(p.source,active,stop);
+        plan=planEncode(p,it->second,active,j.options,!p.parts &&
+            editions.at(p.group).size()>1);
+        if (!plan.output.empty()) ++outputs[locationIdentity(plan.output)];
+        std::error_code ec;
+        if (fs::exists(j.stage,ec) || ec) plan.hold(L"Staging destination occupied or unavailable.");
+    }
+    Transaction tx(*state);
+    int held=0;
+    for (auto& j:queue.jobs) {
+        checkCoverageStop(stop);
+        auto& plan=plans.at(j.key);
+        if (!plan.output.empty() && outputs[locationIdentity(plan.output)]>1)
+            plan.hold(L"Another preview uses this output path.");
+        if (valid.count(j.key) && !currentVideo(valid.at(j.key)->source))
+            plan.hold(L"Source changed during preflight. Rescan.");
+        Text summary=plan.operation.empty()?L"No stream plan":plan.operation+L" · "+plan.preset+
+            L"\r\nAudio   "+plan.audio+L"\r\nSubtitles   "+plan.subtitles+L"\r\nTitle and year   "+plan.metadata;
+        summary+=L"\r\n"+plan.timeline;
+        Query save(*state,"UPDATE encode_previews SET output=?,summary=?,review=? WHERE plan_key=?");
+        save.bind(1,plan.output);save.bind(2,summary);save.bind(3,plan.review);save.bind(4,j.key);save.row();
+        if (!plan.review.empty()) ++held;
+    }
+    Text result=std::to_wstring(queue.jobs.size())+L" simulated · "+std::to_wstring(held)+L" for review";
+    record(Outcome::Simulated,L"Encoding preflight",result);
+    checkCoverageStop(stop);
+    tx.commit();
+    return result;
 }
 
 void Storage::enterDryRun() {
@@ -2567,7 +2702,14 @@ void Storage::titleSettings(const Settings& settings) {
     active.hosts=settings.hosts;
     active.sources=settings.sources;
     active.plex=settings.plex;
-    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
+    for (auto key:{L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"HandBrakeCLI",L"FFprobe",L"Movie",L"TV"}) {
+        if (active.values.at(key)!=settings.values.at(key)) {
+            state->exec("UPDATE encode_previews SET output='',summary='',review=''");
+            state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
+            break;
+        }
+    }
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"HandBrakeCLI",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();

@@ -15,9 +15,10 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
+- Phases 1–8 are approved and merged. Phase 9 is authorized. Phase 10 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
-- Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
+- Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
+- Before live execution, verify the selected HandBrake preset contents, stream compatibility, no burn-in, subtitle timing, actual cut points, output size and free space. A preview is never an approval.
 - Establish independently reviewed title and duplicate labels for representative acceptance testing. Keep calibration examples separate. Filename-derived expectations and technical stream counts cannot establish identification accuracy.
 - Before production staging, verify permissions, stable file identifiers, drive mappings, disconnection and recovery on separately authorized SMB fixtures. Confirm destination capacity under representative quotas.
 - Confirm server paths and library access against a separately authorized Plex test instance. Check GUID coverage, pagination, refresh behavior and metadata agents. The synthetic fixtures do not establish compatibility with every server or path mapping.

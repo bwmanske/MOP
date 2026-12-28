@@ -159,6 +159,17 @@ Return to North Pier. **Review live mode** warns that enabling live operation pe
 
 ## Screen 6. Encoding queue
 
+### Phase 9 Dry Run preview
+
+1. Check **Settings → Encoding** for FFprobe, the HandBrakeCLI path and the four preset names. Set **Encode Destination** under Locations.
+2. In Dry Run, save selected staging previews under **Library → Coverage**. This existing step rechecks Plex. Only selected episodes enter the queue. Saving a draft alone does not add a preview.
+3. Open **Encoding**. Use **Previous** and **Next** to select a job. Set anime or cartoon short preferences, indicate required translations, or confirm that a work has no dialogue. For multiple dubs, enter the original language code reported by FFprobe and select **Save language**.
+4. Select **Run preflight**. This checks the local inventory and files using the saved coverage decision. It makes no new Plex request. Review the source, proposed staging and output paths, operation, tracks, preset, title, year and any unresolved issues. Recheck Coverage if library contents have changed.
+5. Move jobs earlier, later or to the top. Pausing blocks new preflight runs. **Stop preflight** cancels the current check without publishing partial results. Removing a preview leaves its staging selection intact. Save the selection again to restore the job.
+6. Saved results are snapshots. Repeat the checks after changes. Nothing here creates an output, authorizes a move, or starts an encoder.
+
+### Future live workflow
+
 The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.
 
 ![Live queue with separate pause controls and examples of encoding, waiting and verified states.](mockups/encoding.png)
@@ -219,4 +230,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–8 are approved and merged. Phase 9 is authorized. Phase 10 requires separate explicit approval.

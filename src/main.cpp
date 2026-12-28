@@ -35,6 +35,8 @@ enum Command {
     CoverageView=700,BackLibrary,LocalReview,CheckPlex,RefreshPlex,TestPlex,
     PrevCoverage,NextCoverage,PrevEntry,NextEntry,ReviewItem,PickPlan,DeferPlan,SavePlan,ClearPlan,RejectPlan,FindCoverage,FilterCoverage,
     ResumeTransfers,TransferView,PriorTransfer,NextTransfer,SuspendTransfers,RecoverTransfer,
+    Preflight=750,PausePreviews,PreviousPreview,NextPreview,FirstPreview,EarlierPreview,LaterPreview,
+    RemovePreview,AnimePreview,CartoonPreview,SilentPreview,ForeignPreview,SaveLanguage,LanguageCode,PreviewDetails,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -395,6 +397,7 @@ struct Window {
         case ResumeTransfers: case SavePlan: case DeferPlan: return L"Staging review";
         case Identify: case LookupTitle: return L"Title identification";
         case Rescore: return L"Title confidence update";
+        case Preflight: return L"Encoding preflight";
         case Analyze: case Reanalyze: return L"Visual comparison";
         case BackupDb: return L"Manual backup";
         case RestoreDb: return L"Database restore";
@@ -477,7 +480,7 @@ struct Window {
                     auto draftRow=row;draftRow.target=row.draft;selectedPlans[row.key()]=std::move(draftRow);
                 }
             } else if (running!=TestPlex && running!=Maintenance) { report={};coverageRows.clear();selectedPlans.clear();cursor=0; }
-            if (running!=Maintenance && !wasScan && running!=SavePlan && running!=ResumeTransfers && running!=DeferPlan && running!=RejectPlan) {
+            if (running!=Maintenance && running!=Preflight && !wasScan && running!=SavePlan && running!=ResumeTransfers && running!=DeferPlan && running!=RejectPlan) {
                 logEvent(running==CheckPlex && !report.serverComplete?Outcome::Failed:Outcome::Completed,
                          operation(running),message);
                 notice=message;
@@ -1000,6 +1003,98 @@ struct Window {
     }
 
     bool coveragePage=false,transferPage=false;
+    size_t previewIndex=0;
+    Text previewKey;
+    void encodingPage() {
+        label(202,65,w-590,L"Encoding   /   Dry Run queue",Heading,Ink,42);
+        if (!saved.on(L"dry")) {
+            label(202,145,w-245,L"Switch to Dry Run to review simulations. Live encoding is unavailable.",Bold);
+            return;
+        }
+        if (!available()) {
+            label(202,145,w-245,storageStatus,Bold);
+            if (running==Preflight) child(StopTitles,L"Stop preflight",202,195,161,34);
+            return;
+        }
+        try {
+            auto queue=storage->previews();
+            auto count=queue.jobs.size();
+            if (!count) {
+                label(202,145,w-245,L"Save a Dry Run staging selection in Library → Coverage to add a preview.",Bold);
+                return;
+            }
+            child(PausePreviews,queue.paused?L"Resume queue":L"Pause queue",w-352,70,151,35);
+            if (!queue.paused) child(Preflight,L"Run preflight",w-185,70,151,35);
+            label(202,117,w-238,queue.paused?L"Paused   ·   Saved simulations only":
+                L"Local previews only   ·   Uses saved Plex coverage   ·   No media changes",Body,Muted);
+            previewIndex=std::min(previewIndex,count-1);
+            auto& j=queue.jobs[previewIndex];
+            previewKey=j.key;
+            child(PreviousPreview,L"Previous",202,159,110,34);
+            child(NextPreview,L"Next",322,159,90,34);
+            label(428,161,w-465,std::to_wstring(previewIndex+1)+L" of "+std::to_wstring(count)+
+                (j.summary.empty()?L"   ·   Awaiting preflight":j.review.empty()?L"   ·   Simulated":L"   ·   Review required"),Bold);
+            Text notes=L"Source   "+j.source+L"\r\nStaging   "+j.stage;
+            if (!j.summary.empty()) notes+=L"\r\nOutput   "+j.output+L"\r\n\r\n"+j.summary+
+                (j.review.empty()?Text{}:L"\r\n\r\nReview\r\n"+j.review);
+            auto area=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",notes.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|
+                ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,px(202),px(208),px(w-237),px(227),
+                hwnd,HMENU(INT_PTR(PreviewDetails)),nullptr,nullptr);
+            controls.push_back(area);
+            SendMessageW(area,WM_SETFONT,WPARAM(fonts[Body]),FALSE);
+            auto& opt=j.options;
+            child(AnimePreview,opt.anime?L"Anime on":L"Anime off",202,449,122,35);
+            child(CartoonPreview,opt.cartoon?L"Short on":L"Short off",335,449,118,35);
+            child(SilentPreview,opt.silent?L"No dialogue":L"Dialogue",464,449,145,35);
+            child(ForeignPreview,opt.foreign?L"Translations required":L"Check translations",620,449,216,35);
+            label(202,499,285,L"Original audio code (e.g. jpn)",Body);
+            child(LanguageCode,opt.original,483,496,77,33,true);
+            child(SaveLanguage,L"Save language",574,496,161,34);
+            child(FirstPreview,L"Move to top",202,548,142,35);
+            child(EarlierPreview,L"Earlier",355,548,108,35);
+            child(LaterPreview,L"Later",474,548,108,35);
+            child(RemovePreview,L"Remove preview",594,548,180,35);
+            label(202,601,w-239,L"Saved snapshot   ·   Repeat preflight after changes. Short uses the 720p cartoon preset.",Body,Muted);
+        } catch (...) {label(202,145,w-245,L"Cannot read previews. Check database access.",Bold,Warning);}
+    }
+    void previewAction(int id) {
+        if (!available() || !saved.on(L"dry") || page!=Encoding) return;
+        auto queue=storage->previews();
+        if (previewIndex>=queue.jobs.size() || queue.jobs[previewIndex].key!=previewKey) {refresh();return;}
+        auto opt=queue.jobs[previewIndex].options;
+        if (id==Preflight) {
+            stopTitles=false;
+            running=id;
+            storageStatus=L"Checking sources, tracks and destinations…";
+            task=std::async(std::launch::async,[this]{return storage->preflight([this]{return stopTitles.load();});});
+            SetTimer(hwnd,4,200,nullptr);
+        } else if (id==PausePreviews)
+            storage->changePreview(queue.paused?QueueAction::Resume:QueueAction::Pause);
+        else if (id==PreviousPreview) {if (previewIndex) --previewIndex;}
+        else if (id==NextPreview) ++previewIndex;
+        else if (id==RemovePreview) {
+            if (!ask(L"Remove this simulation? The staging selection and media will remain unchanged.")) return;
+            storage->changePreview(QueueAction::Remove,previewKey);
+        } else if (id>=FirstPreview && id<=LaterPreview) {
+            storage->changePreview(id==FirstPreview?QueueAction::First:id==EarlierPreview?
+                QueueAction::Earlier:QueueAction::Later,previewKey);
+            if (id==FirstPreview) previewIndex=0;
+            if (id==EarlierPreview && previewIndex) --previewIndex;
+            if (id==LaterPreview) ++previewIndex;
+        } else {
+            if (id==AnimePreview) opt.anime=!opt.anime;
+            if (id==CartoonPreview) opt.cartoon=!opt.cartoon;
+            if (id==SilentPreview) {
+                if (!opt.silent && !ask(L"Confirm this work is silent or has no dialogue? This waives dialogue requirements for this preview.")) return;
+                opt.silent=!opt.silent;
+            }
+            if (id==ForeignPreview) opt.foreign=!opt.foreign;
+            if (id==SaveLanguage) opt.original=caption(GetDlgItem(hwnd,LanguageCode));
+            storage->changePreview(QueueAction::Options,previewKey,opt);
+        }
+        refresh();
+    }
+
     size_t transferIndex=0;
     void showTransfers() {
         label(202,65,w-420,L"Library   /   Staging",Heading,Ink,42);
@@ -1232,7 +1327,7 @@ struct Window {
                 moves[p.source.path]+=p.episode+L"\n"+p.target+L"\n";
             }
             if (saved.on(L"dry")) {
-                if (!ask(L"Recheck Plex and save "+std::to_wstring(choices.size())+L" simulated staging selections? No media will change.")) return;
+                if (!ask(L"Recheck Plex and save "+std::to_wstring(choices.size())+L" simulated staging selections for the encoding preview queue? No media will change.")) return;
             } else {
                 for (auto& [path,targets]:moves) {
                     auto message=L"Approve moving this original after rechecking Plex?\n\n"+path+
@@ -1739,6 +1834,7 @@ struct Window {
         else if (page==Library) library();
         else if (page==Review) titlePage();
         else if (page==Compare) comparePage();
+        else if (page==Encoding) encodingPage();
         else if (page==Activity) activity();
         else {
             label(208,79,w-250,nav[page-Overview],Heading,Ink,42);
@@ -1748,7 +1844,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs",Body,Muted);
-        label(w-200,h-33,185,L"Phase 7   ·   Staging",Body,Muted);
+        label(w-200,h-33,185,L"Phase 9   ·   Plans",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -2081,6 +2177,12 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
+        if (id>=Preflight && id<=SaveLanguage) {
+            try {previewAction(id);}
+            catch (const StorageError& e) {warn(e.message);}
+            catch (...) {warn(L"Cannot update the preview queue.");}
+            return;
+        }
         if (id>=CoverageView && id<=RecoverTransfer) {
             try { coverageAction(id); }
             catch (const StorageError& e) {warn(e.message);}

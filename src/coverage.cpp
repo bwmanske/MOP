@@ -31,14 +31,16 @@ Text digits(int n,int width=2) {
     if (s.size()<size_t(width)) s.insert(0,size_t(width)-s.size(),L'0');
     return s;
 }
-Text clean(Text s) {
+}
+Text cleanMediaName(Text s) {
     std::replace(s.begin(),s.end(),L':',L'-');
     s.erase(std::remove_if(s.begin(),s.end(),[](wchar_t ch){
         return ch<32 || wcschr(L"<>\"/\\|?*",ch);
     }),s.end());
     return s;
 }
-Text episodeName(const Candidate& c,int n) {
+namespace {
+Text episodeName(const Candidate& c,int n,Text* air=nullptr) {
     auto prefix=L"E"+std::to_wstring(n)+L" ";
     size_t at=0;
     while (at<c.episodes.size()) {
@@ -46,8 +48,12 @@ Text episodeName(const Candidate& c,int n) {
         auto part=c.episodes.substr(at,end-at);
         if (part.rfind(prefix,0)==0) {
             auto year=part.rfind(L" (");
-            if (year!=Text::npos && part.back()==L')') part.resize(year);
-            return clean(part.substr(prefix.size()));
+            if (year!=Text::npos && part.back()==L')') {
+                if (air) *air=part.substr(year+2,part.size()-year-3);
+                part.resize(year);
+            }
+            if (air) return part.substr(prefix.size());
+            return cleanMediaName(part.substr(prefix.size()));
         }
         if (end==Text::npos) break;
         at=end+7;
@@ -58,13 +64,13 @@ Text target(const MediaItem& m,const Settings& s) {
     auto& e=m.evidence;
     auto root=s.values.at(e.tv()?L"TV":L"Movie");
     if (root.empty() || m.title.year.size()!=4 || m.title.year.find_first_not_of(L"0123456789")!=Text::npos) return {};
-    auto title=clean(m.title.title);
+    auto title=cleanMediaName(m.title.title);
     if (title.empty()) return {};
     auto base=title+L" ("+m.title.year+L")";
     auto ext=fs::path(m.copy.path).extension().wstring();
     fs::path path(root);
     if (!e.tv()) {
-        auto prefix=edition(e.edition).empty()?Text{}:clean(e.edition)+L" - ";
+        auto prefix=edition(e.edition).empty()?Text{}:cleanMediaName(e.edition)+L" - ";
         return (path/(prefix+base+ext)).wstring();
     }
     if (e.episodes.empty() || e.season<0) return {};
@@ -112,7 +118,7 @@ Text destinationIssue(const Text& name) {
     if (name.size()>=MAX_PATH) return L"Review a shorter destination path";
     for (auto& p:path.relative_path()) {
         auto part=p.wstring();
-        if (part.empty() || part.size()>255 || part.back()==L' ' || part.back()==L'.' || clean(part)!=part)
+        if (part.empty() || part.size()>255 || part.back()==L' ' || part.back()==L'.' || cleanMediaName(part)!=part)
             return L"Invalid Windows name";
         auto stem=lower(part.substr(0,part.find(L'.')));
         while (!stem.empty() && stem.back()==L' ') stem.pop_back();
@@ -226,11 +232,21 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
         for (int n:episodes) {
             Proposal p;
             p.source=m.copy;p.group=group(m);p.identity=identity(m,n);p.target=p.proposed=path;
+            p.identified=reliable(m);
+            p.seriesName=m.title.title;
+            p.releaseYear=m.title.year;
+            if (e.tv() && n>=0) {
+                p.episodeName=episodeName(m.title,n,&p.airYear);
+                p.number=L"S"+digits(e.season)+L"e"+digits(n,m.total>=100?3:2);
+                p.seasonFolder=e.season?L"Season "+digits(e.season):L"Specials";
+                p.parts=int(episodes.size());
+                p.interval=1+int(std::find(episodes.begin(),episodes.end(),n)-episodes.begin());
+            } else if (!edition(e.edition).empty()) p.editionName=e.edition;
             p.confidence=!m.copy.verified.empty()?L"User Verified":m.title.id.empty()?L"Unresolved":
                 std::to_wstring(m.title.score)+L"% accepted";
             p.episode=e.tv()?(n<0?L"Unknown episode":L"E"+digits(n)+L" "+episodeName(m.title,n)):e.edition.empty()?L"Theatrical":e.edition;
             auto hits=verified.find(p.identity);
-            if (!reliable(m)) p.status=L"Review identification or episode order";
+            if (!p.identified) p.status=L"Review identification or episode order";
             else if (!diskComplete || !server.complete || !(e.tv()?server.shows:server.movies))
                 p.status=L"Verification pending";
             else if (uncertain.count(p.identity) || unmatchedTitles.count(lower(m.title.title)+L"/"+

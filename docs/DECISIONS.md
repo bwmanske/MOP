@@ -357,3 +357,9 @@ Use folder evidence to distinguish TV extras from movies. A season pack's episod
 Show the video stream bitrate separately from the total file bitrate, alongside audio languages and subtitle labels. Around 1,900 kb/s for 720p is a useful review clue, never proof of vetting or a reason to replace a copy. Prefer a verified 1080p upgrade where available with equivalent content and suitable tracks. Keep uncertain pairs open.
 
 For future encoding work, use BHP-720p for cartoon shorts. A title card near 15 seconds may help identify a short. A matching external English subtitle filename can be a lead, but an English suffix alone does not establish forced coverage or synchronization. A confirmed silent work may have unlabelled audio. Keep individual exceptions and all review data private.
+
+## Phase 9 authorization
+
+The user approved Phase 8 and its merge into main. Begin Phase 9 on `feature/phase-9` from main. Phase 10 requires separate explicit authorization.
+
+The user approved encoding plans and preset selection, audio and subtitle selection, output naming and preflight validation, and a persistent Dry Run queue. Test with isolated synthetic fixtures. Live encoding and quarantine remain deferred. The Phase 8 permission for media copies does not authorize additional access.

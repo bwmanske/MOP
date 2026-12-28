@@ -330,6 +330,59 @@ void testActivityAndReview(const fs::path& exe,Settings settings) {
     fs::remove(choices);
 }
 
+void testPreviewUi(const fs::path& exe) {
+    auto dir=exe.parent_path(),config=dir/L"MOP.settings";
+    auto prior=load(config);
+    auto s=defaults();
+    auto fixture=dir/L"Preview";
+    auto src=fixture/L"In",plex=fixture/L"Library";
+    CHECK(fs::create_directory(fixture) && fs::create_directory(src) && fs::create_directory(plex));
+    auto file=src/L"Bay (2020).mkv";
+    std::ofstream(file)<<"unchanged";
+    fs::last_write_time(file,fs::file_time_type::clock::now()-std::chrono::hours(2));
+    auto stamp=fs::last_write_time(file);
+    s.values[L"data"]=(fixture/L"Data").wstring();
+    s.values[L"Movie"]=(fixture/L"Stage").wstring();
+    s.values[L"Encode"]=(fixture/L"Out").wstring();
+    s.sources.push_back(rootDefaults(true));s.sources.front()[L"path"]=src.wstring();
+    s.plex.push_back(rootDefaults(false));s.plex.front()[L"path"]=plex.wstring();
+    save(config,s,true);
+    {
+        Storage db(s);db.open();ScanControl scan;db.scan(s,ScanMode::Full,-1,scan);
+        db.identify(s,[](const Lookup&) {
+            Matches r;Candidate c;c.title=L"Bay";c.year=L"2020";c.provider=L"TMDB";c.id=L"1";
+            r.items.push_back(c);return r;
+        });
+        PlexSnapshot server;server.complete=server.movies=true;
+        db.savePlans(server,db.coverage(server).rows,false);
+    }
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        click(h,104);
+        checkBanner(h,true);
+        CHECK(controlText(h,764).find(file.wstring())!=Text::npos);
+        click(h,759);
+        click(h,750);
+        for (int i=0;i<250 && !GetDlgItem(h,764);++i) Sleep(20);
+        CHECK(controlText(h,764).find(L"FFprobe")!=Text::npos);
+        click(h,751);
+        CHECK(!GetDlgItem(h,750));
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    {
+        Storage db(s);db.open();
+        auto queue=db.previews();
+        CHECK(queue.paused && queue.jobs.front().options.cartoon && !db.pendingTransfers());
+    }
+    CHECK(fs::last_write_time(file)==stamp && fs::file_size(file)==9);
+    CHECK(!fs::exists(fixture/L"Stage") && !fs::exists(fixture/L"Out"));
+    save(config,prior,true);
+    CHECK(fixture.parent_path()==dir && dir.parent_path()==fs::current_path() && dir.filename().wstring().find(L"ui-")==0);
+    fs::remove_all(fixture);
+}
+
 void testScanUi(const fs::path& exe) {
     auto dir=exe.parent_path();
     auto config=dir/L"MOP.settings";
@@ -366,6 +419,9 @@ void testScanUi(const fs::path& exe) {
         checkBanner(h,true);
         click(h,701);
         CHECK(GetDlgItem(h,702));
+        click(h,104);
+        checkBanner(h,true);
+        CHECK(!GetDlgItem(h,750));
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }
@@ -699,6 +755,7 @@ int wmain(int argc,wchar_t** argv) try {
     CHECK(!fs::exists(dir/L"Synthetic") && fs::exists(dir/L"Data/MOP.sqlite"));
     testActivityAndReview(exe,load(config));
     testScanUi(exe);
+    testPreviewUi(exe);
     // A failed integrity check offers recovery without writing the database.
     auto db=dir/L"Data/MOP.sqlite";
     std::ofstream(db,std::ios::binary)<<"corrupt";

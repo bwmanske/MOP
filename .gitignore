@@ -61,3 +61,6 @@
 !/src/staging.cpp
 !/src/staging.h
 !/tests/staging_tests.cpp
+!/src/encoding.cpp
+!/src/encoding.h
+!/tests/encoding_tests.cpp
