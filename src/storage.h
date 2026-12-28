@@ -9,6 +9,8 @@
 #include <memory>
 
 namespace mop {
+using IntegrityCheck=std::function<Text(const Copy&,const Settings&,const Canceled&)>;
+Text stagingIntegrity(const Copy&,const Settings&,const Canceled&);
 enum class Outcome { Completed, Failed, Simulated };
 struct Event {
     Text time, result, action, detail;
@@ -48,6 +50,7 @@ class Storage {
     struct State;
     std::unique_ptr<State> state;
     Settings active;
+    IntegrityCheck integrity;
     fs::path file, backups;
     void submit(const PlexSnapshot&,const std::vector<Proposal>&,bool,bool,bool);
     void checkOutput(const fs::path&) const;
@@ -56,7 +59,7 @@ class Storage {
     void reuseCopies();
     void visitComparisons(const std::function<void(const Comparison&)>&,const Canceled& stop={}) const;
 public:
-    explicit Storage(const Settings&);
+    explicit Storage(const Settings&,IntegrityCheck check={});
     ~Storage();
     const fs::path& database() const { return file; }
     const fs::path& backupFolder() const { return backups; }
@@ -95,8 +98,10 @@ public:
     void approveStaging(const PlexSnapshot&,const std::vector<Proposal>&);
     bool pendingTransfers() const;
     Transfer transferAt(size_t& index,size_t& count) const;
-    Text runTransfers(const PlexSnapshot&,const Canceled& stop={});
+    Text runTransfers(const PlexSnapshot&,const Canceled& stop={},long long recovery=0,
+                      const std::function<bool(const Text&)>& silentConfirmation={});
     void suspendTransfers();
+    void enterDryRun();
     void planDraft(const Proposal* row,bool remove);
     Text providerHealth(int tv) const;
     void recordProvider(int tv,bool success);

@@ -146,7 +146,7 @@ void seasonWorkflow(const fs::path& root) {
         CHECK(missing.detail.find(L"Duplicate")!=Text::npos && missing.source.path==pack.wstring());
         db.planDraft(&missing,false);
     }
-    Storage db(s);db.open();
+    Storage db(s,[](const Copy&,const Settings&,const Canceled&){return Text{};});db.open();
     auto rows=db.coverage(snap);
     auto missing=find(rows,L"E02");
     CHECK(missing.draft==missing.target && missing.draft.find(L"S01 E03")!=Text::npos);

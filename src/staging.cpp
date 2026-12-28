@@ -36,7 +36,7 @@ Info info(HANDLE h,bool directory=false) {
     auto index=(uint64_t(i.nFileIndexHigh)<<32)|i.nFileIndexLow;
     require(!(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) &&
         bool(i.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)==directory &&
-        (directory || (i.nNumberOfLinks==1 && i.dwVolumeSerialNumber && index && b.CreationTime.QuadPart)),
+        (directory || i.nNumberOfLinks==1) && i.dwVolumeSerialNumber && index && b.CreationTime.QuadPart,
         L"Unsafe link or unreliable file identity");
     return {std::to_wstring(i.dwVolumeSerialNumber)+L"/"+std::to_wstring(index)+L"/"+
         std::to_wstring(b.CreationTime.QuadPart),(int64_t(i.nFileSizeHigh)<<32)|i.nFileSizeLow,
@@ -73,6 +73,12 @@ void pin(const fs::path& folder,std::vector<Lock>& locks,bool create,const Cance
         info(locks.back()->h,true);
     }
 }
+Text pinIdentity(const fs::path& folder,std::vector<Lock>& locks) {
+    auto handle=openFile(folder,FILE_READ_ATTRIBUTES,OPEN_EXISTING,true);
+    auto stamp=info(handle->h,true);
+    locks.push_back(std::move(handle));
+    return folder.wstring()+L"|"+stamp.id;
+}
 void seek(HANDLE file,long long pos) {
     LARGE_INTEGER offset{};offset.QuadPart=pos;
     check(SetFilePointerEx(file,offset,nullptr,FILE_BEGIN));
@@ -98,7 +104,7 @@ bool matches(HANDLE h,const Transfer& t,const Charge& charge) {
     if (code) throw Failure{code};
     return info(h).bytes==t.size && o.digest==t.digest;
 }
-void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled& stop,bool forceCopy,bool verifyOnly) {
+void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled& stop,bool forceCopy,bool verifyOnly,bool publishedOnly) {
     auto guard=[&] { if (stop && stop()) throw Failure{ERROR_CANCELLED}; };
     guard();
     fs::path src=t.source,dst=t.target;
@@ -128,7 +134,14 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
     auto write=[&](unsigned n){return cpu.pace(stop) && limits.admit(to,n,stop);};
     std::vector<Lock> locks;
     pin(src.parent_path(),locks,false,stop);
+    // Pin the directory that existed at approval before any creation or cleanup.
+    auto anchor=fs::path(t.anchor.substr(0,t.anchor.find(L'|')));
+    require(!t.anchor.empty() && (anchor==dst.parent_path() || inside(dst,anchor)) &&
+        presentFile(anchor),L"Approved destination directory disappeared");
+    pin(anchor,locks,false,stop);
+    require(pinIdentity(anchor,locks)==t.anchor,L"Approved destination directory changed");
     bool exists=presentFile(dst);
+    require(!publishedOnly || exists,L"Published destination disappeared");
     if (exists) {
         require(!t.owner.empty(),L"Destination occupied");
         pin(dst.parent_path(),locks,false,stop);
@@ -136,6 +149,8 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
     Lock input;
     if (presentFile(src)) {
         require(!verifyOnly,L"Source reappeared during recovery");
+        auto issue=downloadIssue(s,t.source);
+        if (!issue.empty()) throw Hold{issue};
         input=openFile(src,GENERIC_READ|DELETE);
         auto i=info(input->h);
         require((from.empty()?L"":from+L"/")+i.id==t.physical && i.modified==t.modified &&
@@ -151,6 +166,12 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
         auto reserve=std::stoull(s.values.at(key+L"GB"))*1024*1024*1024;
         uint64_t needed=t.size;
         if (!t.temp.empty() && !t.owner.empty() && fs::path(t.temp).parent_path()==dst.parent_path()) {
+            if (!presentFile(t.temp)) {
+                // Confirm the parent is still accessible. Do not reuse a missing name.
+                require(pinIdentity(anchor,locks)==t.anchor,L"Partial folder changed");
+                t.temp.clear();t.owner.clear();
+                throw Failure{ERROR_FILE_NOT_FOUND};
+            }
             auto part=openFile(t.temp,GENERIC_READ);
             auto prior=info(part->h);
             require(prior.id==t.owner && prior.bytes<=t.size,L"Partial file changed");
@@ -159,10 +180,14 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
         if (!rename && (free.QuadPart<reserve || free.QuadPart-reserve<needed))
             throw Failure{ERROR_DISK_FULL};
         pin(dst.parent_path(),locks,true,stop);
+        auto actual=pinIdentity(dst.parent_path(),locks);
+        if (actual!=t.anchor) {t.anchor=actual;save(t);}
         guard();
         if (rename) {
             t.owner=info(input->h).id;
             save(t);
+            guard();
+            require(downloadIssue(s,t.source).empty(),L"Download completion changed");
             guard();
             publish(input->h,t.target);
             input.reset();
@@ -220,6 +245,8 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
         require(info(input->h).changed==t.changed && info(finalFile->h).id==t.owner &&
             stagingVolume(dst)==volume,L"Recheck source and destination before retirement");
         guard();
+        require(downloadIssue(s,t.source).empty(),L"Download completion changed");
+        guard();
         retire(input->h);
         input.reset();
     }
@@ -227,6 +254,54 @@ void attempt(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled
     t.phase=L"Staged";t.reason.clear();
 }
 }
+bool sourceBusy(const Text& path) {
+    auto h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                       FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (h!=INVALID_HANDLE_VALUE) {CloseHandle(h);return false;}
+    auto code=GetLastError();
+    return code==ERROR_SHARING_VIOLATION || code==ERROR_LOCK_VIOLATION;
+}
+
+Text stagingAnchor(const fs::path& target) {
+    try {
+        if (!target.is_absolute()) return {};
+        auto folder=target.parent_path();
+        while (folder!=base(target) && !presentFile(folder)) folder=folder.parent_path();
+        std::vector<Lock> locks;
+        pin(folder,locks,false,{});
+        return pinIdentity(folder,locks);
+    } catch (const Failure&) {return {};}
+      catch (const Hold&) {return {};}
+}
+
+Text downloadIssue(const Settings& s,const Text& source) {
+    fs::path work=s.values.at(L"temporary"),file=source;
+    if (work.empty()) return {};
+    if (work.filename().empty()) work=work.parent_path();
+    if (locationIdentity(work.parent_path().wstring())!=locationIdentity(file.parent_path().wstring())) return {};
+    auto normalized=[](Text name) {
+        CharUpperBuffW(name.data(),DWORD(name.size()));
+        name.erase(std::remove_if(name.begin(),name.end(),[](wchar_t ch) {
+            return iswspace(ch) || (ch<128 && !iswalnum(ch));
+        }),name.end());
+        return name;
+    };
+    auto stem=normalized(file.stem().wstring());
+    std::error_code ec;
+    const Text uncertain=L"Cannot verify temporary download work";
+    auto attrs=GetFileAttributesW(work.c_str());
+    if (stem.empty() || attrs==INVALID_FILE_ATTRIBUTES || (attrs&FILE_ATTRIBUTE_REPARSE_POINT)) return uncertain;
+    for (fs::recursive_directory_iterator it(work,ec),end; !ec && it!=end; it.increment(ec)) {
+        auto flags=GetFileAttributesW(it->path().c_str());
+        if (flags==INVALID_FILE_ATTRIBUTES || (flags&FILE_ATTRIBUTE_REPARSE_POINT)) return uncertain;
+        auto name=normalized(it->path().filename().wstring());
+        if (name.find(stem)!=Text::npos) return L"Matching temporary download work remains";
+        auto part=normalized(it->path().stem().wstring());
+        if (part.empty() || stem.find(part)==0) return uncertain;
+    }
+    return ec?uncertain:Text{};
+}
+
 Text stagingVolume(const fs::path& p) {
     if (!p.is_absolute()) return {};
     auto root=base(p);
@@ -235,17 +310,19 @@ Text stagingVolume(const fs::path& p) {
     if (!GetVolumeInformationW(root.c_str(),nullptr,0,&serial,nullptr,nullptr,nullptr,0) || !serial) return {};
     return locationIdentity(root.wstring())+std::to_wstring(serial);
 }
-void transfer(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled& stop,bool forceCopy,bool verifyOnly) {
+void transfer(Transfer& t,const Settings& s,const Checkpoint& save,const Canceled& stop,bool forceCopy,bool verifyOnly,bool publishedOnly) {
     if (s.on(L"dry") || (t.phase!=L"Approved" && t.phase!=L"Waiting")) return;
     for (;;) {
         try {
-            attempt(t,s,save,stop,forceCopy,verifyOnly);
+            attempt(t,s,save,stop,forceCopy,verifyOnly,publishedOnly);
         } catch (const Hold& h) {
             t.phase=L"Review";t.reason=h.reason;
         } catch (const Failure& f) {
             t.phase=L"Waiting";
             t.reason=f.code==ERROR_CRC?L"Checksum mismatch":L"Windows error "+std::to_wstring(f.code);
-            if (f.code==ERROR_CANCELLED) t.reason=L"Interrupted";
+            if (f.code==ERROR_SHARING_VIOLATION || f.code==ERROR_LOCK_VIOLATION)
+                t.reason=L"Waiting for file lock";
+            else if (f.code==ERROR_CANCELLED) t.reason=L"Interrupted";
             else if (f.code==ERROR_DISK_FULL || f.code==ERROR_HANDLE_DISK_FULL) t.reason=L"Waiting for free space";
             else if (f.code==ERROR_NOT_READY || f.code==ERROR_BAD_NETPATH || f.code==ERROR_NETNAME_DELETED ||
                      f.code==ERROR_NETWORK_UNREACHABLE || f.code==ERROR_BAD_NET_NAME) t.reason=L"Waiting for drive";

@@ -7,6 +7,8 @@
 using namespace mop;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(std::to_string(__LINE__)+": "+#x); } while(false)
 
+static Text syntheticMedia(const Copy&,const Settings&,const Canceled&) {return {};}
+
 static void journal(const fs::path& root,const fs::path& secondVolume) {
     auto src=root/L"journal-in",plex=root/L"journal-plex",dst=root/L"journal-out";
     CHECK(fs::create_directory(src) && fs::create_directory(plex));
@@ -25,9 +27,12 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
         CHECK(report.rows.size()==1 && report.rows.front().eligible);
         return report.rows.front();
     };
+    auto work=src/L"temporary";
+    CHECK(fs::create_directory(work));
+    s.values[L"temporary"]=(work/L"").wstring();
     auto backup=root/L"pending.sqlite";
     {
-        Storage db(s);db.open();
+        Storage db(s,syntheticMedia);db.open();
         ScanControl scan;db.scan(s,ScanMode::Full,-1,scan);
         db.identify(s,[](const Lookup&){
             Matches found;Candidate c;c.provider=L"TMDB";c.id=L"10";c.title=L"Coast";c.year=L"2020";
@@ -40,8 +45,26 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
         CHECK(refused && !fs::exists(dst));
         s.values[L"dry"]=L"0";db.titleSettings(s);
         CHECK(!db.pendingTransfers());
+        auto draft=current(db);
+        draft.target=(dst/L"Reviewed.mkv").wstring();
+        db.planDraft(&draft,false);
+        CHECK(current(db).draft==draft.target);
+    }
+    {
+        Storage db(s,syntheticMedia);db.open();
+        CHECK(current(db).draft==(dst/L"Reviewed.mkv").wstring() && !db.pendingTransfers());
+        auto dry=s;dry.values[L"dry"]=L"1";db.titleSettings(dry);
+        CHECK(current(db).draft.empty());
+        db.titleSettings(s);
+        CHECK(!current(db).draft.empty());
+        auto part=work/L"Coast.2020.mkv.part";
+        std::ofstream(part)<<"pending";
+        bool blocked=false;
+        try {db.approveStaging(snap,{current(db)});} catch (const StorageError&) {blocked=true;}
+        CHECK(blocked && !db.pendingTransfers() && fs::exists(movie));
+        fs::rename(part,work/L"Unrelated.mkv.part");
         db.approveStaging(snap,{current(db)});
-        CHECK(db.pendingTransfers());
+        CHECK(db.pendingTransfers() && current(db).draft.empty());
         db.backup(backup);
         db.restore(backup);
         CHECK(!db.pendingTransfers());
@@ -51,7 +74,7 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
     }
     size_t at=0,count=0;
     {
-        Storage db(s);db.open();
+        Storage db(s,syntheticMedia);db.open();
         CHECK(db.pendingTransfers());
         CHECK(db.transferAt(at,count).source==movie.wstring() && count==2);
         auto stale=snap;
@@ -67,6 +90,39 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
         db.titleSettings(s);
         CHECK(!db.pendingTransfers());
     }
+    {
+        Storage db(s,syntheticMedia);db.open();
+        db.approveStaging(snap,{current(db)});
+        auto hold=CreateFileW(movie.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+        CHECK(hold!=INVALID_HANDLE_VALUE);
+        db.runTransfers(snap);
+        auto pending=db.transferAt(at,count);
+        CloseHandle(hold);
+        CHECK(pending.phase==L"Waiting" && pending.failures==0 && fs::exists(movie));
+        std::ofstream(work/movie.filename())<<"new download";
+        db.runTransfers(snap);
+        CHECK(db.transferAt(at,count).phase==L"Review" && fs::exists(movie) && !fs::exists(dst));
+        fs::remove(work/movie.filename());
+        db.approveStaging(snap,{current(db)});
+        fs::rename(work,src/L"unavailable");
+        db.runTransfers(snap);
+        CHECK(db.transferAt(at,count).phase==L"Review" && fs::exists(movie));
+        fs::rename(src/L"unavailable",work);
+        CHECK(fs::create_directory(dst));
+        db.approveStaging(snap,{current(db)});
+        fs::rename(dst,root/L"old-folder");
+        CHECK(fs::create_directory(dst));
+        db.runTransfers(snap);
+        CHECK(db.transferAt(at,count).phase==L"Review" && fs::is_empty(dst) && fs::exists(movie));
+        CHECK(fs::remove(dst));
+    }
+    {
+        Storage db(s);db.open();
+        db.approveStaging(snap,{current(db)});
+        db.runTransfers(snap);
+        auto rejected=db.transferAt(at,count);
+        CHECK(rejected.phase==L"Review" && rejected.reason.find(L"video stream")!=Text::npos && fs::exists(movie));
+    }
     fs::path external;
     if (!secondVolume.empty()) {
         CHECK(secondVolume.is_absolute() && fs::is_directory(secondVolume));
@@ -77,7 +133,7 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
         s.values[L"MovieGB"]=L"999999";
     }
     {
-        Storage db(s);db.open();
+        Storage db(s,syntheticMedia);db.open();
         auto p=current(db);
         db.approveStaging(snap,{p});
         std::ofstream(movie,std::ios::app)<<"changed";
@@ -104,13 +160,43 @@ static void journal(const fs::path& root,const fs::path& secondVolume) {
                     if (part.path().extension()==L".part" && part.file_size()>0) return true;
                 return false;
             });
-            CHECK(db.transferAt(at,count).phase==L"Waiting" && fs::exists(movie));
+            auto part=db.transferAt(at,count);
+            CHECK(part.phase==L"Waiting" && fs::exists(movie) && fs::exists(part.temp));
+            db.suspendTransfers();
+            CHECK(fs::remove(part.temp));
+            db.approveStaging(snap,{current(db)});
+            CHECK(db.transferAt(at,count).temp.empty());
+            db.runTransfers(snap,[&]{
+                for (auto& f:fs::directory_iterator(dst))
+                    if (f.path().extension()==L".part" && f.file_size()>0) return true;
+                return false;
+            });
+            auto replacement=db.transferAt(at,count);
+            CHECK(replacement.temp!=part.temp && fs::exists(replacement.temp) && fs::exists(movie));
         }
     }
     {
-        Storage db(s);db.open();
+        Storage db(s,syntheticMedia);db.open();
         CHECK(db.pendingTransfers());
-        db.runTransfers(snap);
+        auto approved=db.transferAt(at,count);
+        db.runTransfers(snap,[&]{return fs::exists(approved.target);});
+        auto interrupted=db.transferAt(at,count);
+        CHECK(interrupted.phase==L"Waiting" && fs::exists(interrupted.target));
+        CHECK(fs::exists(movie)==!external.empty());
+        db.suspendTransfers();
+        CHECK(!db.pendingTransfers());
+    }
+    {
+        Storage db(s,syntheticMedia);db.open();
+        auto withdrawn=db.transferAt(at,count);
+        CHECK(withdrawn.phase==L"Review");
+        auto dry=s;dry.values[L"dry"]=L"1";db.titleSettings(dry);
+        bool blocked=false;
+        try {db.runTransfers(snap,{},withdrawn.id);} catch (const StorageError&) {blocked=true;}
+        CHECK(blocked && fs::exists(movie)==!external.empty());
+        db.titleSettings(s);
+        CHECK(!db.pendingTransfers());
+        db.runTransfers(snap,{},withdrawn.id);
         auto result=db.transferAt(at,count);
         CHECK(result.phase==L"Staged" && !fs::exists(movie));
         CHECK(result.source==movie.wstring() && result.root==src.wstring() && fs::file_size(result.target)==800007);
@@ -149,7 +235,7 @@ int wmain(int argc,wchar_t** argv) try {
         CHECK(inspectFile(path,o,{},true,0,0,[](unsigned){return true;})==0);
         Transfer t;
         t.source=path.wstring();t.root=src.wstring();t.target=(dst/path.filename()).wstring();
-        t.volume=stagingVolume(dst);t.physical=o.physical;t.digest=o.digest;
+        t.volume=stagingVolume(dst);t.anchor=stagingAnchor(t.target);t.physical=o.physical;t.digest=o.digest;
         t.size=o.size;t.modified=o.modifiedTicks;t.changed=o.changeTicks;
         return t;
     };
@@ -191,11 +277,27 @@ int wmain(int argc,wchar_t** argv) try {
     CHECK(fs::file_size(a.temp)==partial);
     transfer(a,s,save);
     CHECK(a.phase==L"Staged" && !fs::exists(a.source) && fs::file_size(a.target)==content.size());
+    auto missing=make(L"Missing");
+    transfer(missing,s,save,interrupted(missing),true);
+    CHECK(missing.phase==L"Waiting" && fs::remove(missing.temp));
+    transfer(missing,s,save,{},true);
+    CHECK(missing.phase==L"Staged" && missing.failures==1 && !fs::exists(missing.source));
     auto b=make(L"Mismatch");
     transfer(b,s,save,interrupted(b),true);
     std::ofstream(b.temp,std::ios::binary)<<"corrupt";
     transfer(b,s,save,{},true);
     CHECK(b.phase==L"Staged" && b.failures==1 && !fs::exists(b.source));
+    // The last failed checksum exhausts the budget, unlike a sharing violation.
+    auto exhausted=make(L"Exhausted");
+    transfer(exhausted,s,save,interrupted(exhausted),true);
+    CHECK(exhausted.phase==L"Waiting" && fs::exists(exhausted.temp));
+    exhausted.failures=3;
+    std::ofstream(exhausted.temp,std::ios::binary)<<"corrupt";
+    transfer(exhausted,s,save,{},true);
+    CHECK(exhausted.phase==L"Review" && exhausted.failures==4);
+    CHECK(fs::exists(exhausted.source) && !fs::exists(exhausted.target));
+    transfer(exhausted,s,save);
+    CHECK(fs::exists(exhausted.source) && exhausted.failures==4);
     auto c=make(L"Unowned");
     transfer(c,s,save,interrupted(c),true);
     fs::rename(c.temp,root/L"original.part");
@@ -211,7 +313,9 @@ int wmain(int argc,wchar_t** argv) try {
     CHECK(h!=INVALID_HANDLE_VALUE);
     transfer(e,s,save);
     CloseHandle(h);
-    CHECK(e.phase==L"Review" && e.failures==4 && fs::exists(e.source));
+    CHECK(e.phase==L"Waiting" && e.failures==0 && fs::exists(e.source));
+    transfer(e,s,save);
+    CHECK(e.phase==L"Staged" && fs::exists(e.target));
     auto f=make(L"Replaced");
     std::ofstream(f.source)<<"changed";
     transfer(f,s,save);

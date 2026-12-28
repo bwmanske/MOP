@@ -229,7 +229,17 @@ void installTransfers(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=11) {
+void installFolders(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE staging_integrity(digest TEXT PRIMARY KEY,result TEXT NOT NULL);
+        CREATE TABLE transfer_folders(job INTEGER PRIMARY KEY REFERENCES transfers(id),anchor TEXT NOT NULL);
+        UPDATE transfers SET phase='Review',reason='Confirm destination identity again'
+            WHERE phase IN ('Approved','Waiting');
+        PRAGMA user_version=12;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=12) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -270,6 +280,7 @@ void initialize(Db& db,int version=11) {
     if (version>=9) installTrackEvidence(db);
     if (version>=10) installPlans(db);
     if (version>=11) installTransfers(db);
+    if (version>=12) installFolders(db);
     tx.commit();
 }
 
@@ -285,7 +296,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=11) {
+Schema referenceSchema(bool decisionsOnly,int version=12) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -302,14 +313,15 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
     static const auto eighth=referenceSchema(false,8);
+    static const auto eleventh=referenceSchema(false,11);
     static const auto tenth=referenceSchema(false,10);
     static const auto ninth=referenceSchema(false,9);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -450,7 +462,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"11") {
+        if (version!=L"12") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -460,8 +472,9 @@ struct Storage::State : Db {
             if (std::stoi(version)<7) installReview(*this);
             if (std::stoi(version)<8) installQuality(*this);
             if (std::stoi(version)<9) installTrackEvidence(*this);
-            if (version!=L"10") installPlans(*this);
-            installTransfers(*this);
+            if (std::stoi(version)<10) installPlans(*this);
+            if (std::stoi(version)<11) installTransfers(*this);
+            installFolders(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -469,7 +482,18 @@ struct Storage::State : Db {
     }
 };
 
-Storage::Storage(const Settings& settings):active(settings) {
+Text stagingIntegrity(const Copy& source,const Settings& settings,const Canceled& stop) {
+    auto clip=probeVideo(source,settings,stop);
+    if (clip.duration<=0) return L"Cannot verify video stream or duration. Check FFprobe and the source.";
+    for (auto at:{0LL,clip.duration*9/10}) {
+        auto sample=decode(source,settings,at,250,clip.audio,stop,&clip);
+        if (sample.frames.empty()) return L"Video sample failed. Check FFmpeg or review a possible incomplete download.";
+        if (clip.audio && sample.pcm.empty()) return L"Audio sample failed. Review the source.";
+    }
+    return clip.audio?Text{}:L"Missing audio";
+}
+
+Storage::Storage(const Settings& settings,IntegrityCheck check):active(settings),integrity(std::move(check)) {
     file=fs::path(active.values.at(L"data"))/L"MOP.sqlite";
     backups=active.values.at(L"backup");
     if (backups.empty()) backups=file.parent_path()/L"Backups";
@@ -2094,7 +2118,7 @@ Coverage Storage::coverage(const PlexSnapshot& snapshot,const Canceled& stop) co
             } else p.decision=L"Needs review";
         }
         Query draft(*state,"SELECT destination FROM staging_plans WHERE plan_key=? AND source=? AND stamp=? AND proposed=? AND status=?");
-        draft.bind(1,L"draft/"+p.key());draft.bind(2,p.source.path);draft.bind(3,p.source.stamp());
+        draft.bind(1,Text(active.on(L"dry")?L"draft/":L"live/")+p.key());draft.bind(2,p.source.path);draft.bind(3,p.source.stamp());
         draft.bind(4,p.proposed);draft.bind(5,p.status);
         auto checkTarget=[](const Text& target) -> Text {
             auto issue=destinationIssue(target);
@@ -2121,14 +2145,18 @@ Coverage Storage::coverage(const PlexSnapshot& snapshot,const Canceled& stop) co
 void Storage::planDraft(const Proposal* p,bool remove) {
     ensure(ready());
     Transaction tx(*state);
-    if (!p) state->exec("DELETE FROM staging_plans WHERE choice='Draft'");
+    Text prefix=active.on(L"dry")?L"draft/":L"live/";
+    if (!p) {
+        Query clear(*state,"DELETE FROM staging_plans WHERE choice='Draft' AND plan_key GLOB ?");
+        clear.bind(1,prefix+L"*");clear.row();
+    }
     else if (remove) {
         Query drop(*state,"DELETE FROM staging_plans WHERE plan_key=?");
-        drop.bind(1,L"draft/"+p->key());drop.row();
+        drop.bind(1,prefix+p->key());drop.row();
     } else {
         ensure(p->eligible && p->source.role==L"Source" && destinationIssue(p->target).empty());
         Query q(*state,"INSERT OR REPLACE INTO staging_plans VALUES(?,?,?,?,?,?,?,?,'Draft',?)");
-        q.bind(1,L"draft/"+p->key());q.bind(2,p->identity);q.bind(3,p->source.path);q.bind(4,p->source.root);
+        q.bind(1,prefix+p->key());q.bind(2,p->identity);q.bind(3,p->source.path);q.bind(4,p->source.root);
         q.bind(5,p->source.stamp());q.bind(6,p->proposed);q.bind(7,p->target);q.bind(8,p->status);
         q.bind(9,time(nullptr));q.row();
     }
@@ -2189,6 +2217,8 @@ void Storage::submit(const PlexSnapshot& snapshot,const std::vector<Proposal>& s
         }
         if (live) {
             auto& c=fresh.source;
+            auto issue=downloadIssue(active,c.path);
+            if (!issue.empty()) throw StorageError{issue};
             Query occupied(*state,"SELECT 1 FROM transfer_items i JOIN transfers t ON t.id=i.job "
                 "WHERE i.identity=? AND t.phase IN ('Approved','Waiting','Staged')");
             occupied.bind(1,p.identity);
@@ -2207,17 +2237,29 @@ void Storage::submit(const PlexSnapshot& snapshot,const std::vector<Proposal>& s
                 add.bind(6,c.path);add.bind(7,c.root);add.bind(8,c.physical);add.bind(9,c.digest);
                 add.bind(10,p.target);add.bind(11,volume);add.row();
                 id=sqlite3_last_insert_rowid(state->db);
+                auto anchor=stagingAnchor(p.target);
+                ensure(!anchor.empty(),L"Cannot identify staging directory. Check links and permissions.");
+                Query folder(*state,"INSERT INTO transfer_folders VALUES(?,?)");
+                folder.bind(1,id);folder.bind(2,anchor);folder.row();
                 Query reuse(*state,"UPDATE transfers SET (temp,owner)=(SELECT temp,owner FROM transfers "
                     "WHERE id=?1) WHERE id=?2");
-                Query prior(*state,"SELECT id FROM transfers WHERE file=? AND revision=? AND target=? AND phase='Review' "
+                Query prior(*state,"SELECT id,temp FROM transfers WHERE file=? AND revision=? AND target=? AND phase='Review' "
                     "AND volume=? AND owner<>'' AND temp<>'' ORDER BY id DESC LIMIT 1");
                 prior.bind(1,c.file);prior.bind(2,c.revision);prior.bind(3,p.target);prior.bind(4,volume);
-                if (prior.row()) {reuse.bind(1,prior.number());reuse.bind(2,id);reuse.row();}
+                if (prior.row()) {
+                    std::error_code error;
+                    if (fs::exists(prior.text(1),error)) {
+                        reuse.bind(1,prior.number());reuse.bind(2,id);reuse.row();
+                    }
+                    ensure(!error,L"Cannot verify the earlier partial file.");
+                }
                 record(Outcome::Completed,L"Staging approved",c.path+L" → "+p.target);
             }
             Query item(*state,"INSERT INTO transfer_items VALUES(?,?,?,?,?,?)");
             item.bind(1,id);item.bind(2,p.key());item.bind(3,p.identity);item.bind(4,p.proposed);
             item.bind(5,p.status);item.bind(6,p.detail);item.row();
+            Query clear(*state,"DELETE FROM staging_plans WHERE plan_key=?");
+            clear.bind(1,L"live/"+p.key());clear.row();
             Query resolved(*state,"DELETE FROM staging_plans WHERE plan_key=? AND choice IN ('Deferred','Rejected')");
             resolved.bind(1,p.key());resolved.row();
             continue;
@@ -2229,12 +2271,17 @@ void Storage::submit(const PlexSnapshot& snapshot,const std::vector<Proposal>& s
         save.bind(7,p.target);save.bind(8,p.status);save.bind(9,defer?(reject?L"Rejected":L"Deferred"):L"Planned");
         save.bind(10,time(nullptr));save.row();
         Query drop(*state,"DELETE FROM staging_plans WHERE plan_key=?");
-        drop.bind(1,L"draft/"+p.key());drop.row();
+        drop.bind(1,Text(active.on(L"dry")?L"draft/":L"live/")+p.key());drop.row();
         record(defer?Outcome::Completed:Outcome::Simulated,defer?(reject?L"Review rejected":L"Review deferred"):L"Staging preview",
                p.episode+L" · "+p.source.path+(defer?Text{}:L" → "+p.target));
     }
     state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
     tx.commit();
+}
+
+void Storage::enterDryRun() {
+    active.values.at(L"dry")=L"1";
+    suspendTransfers();
 }
 
 void Storage::suspendTransfers() {
@@ -2255,7 +2302,7 @@ bool Storage::pendingTransfers() const {
 static Transfer readTransfer(const Query& q) {
     return {q.number(),q.number(1),q.number(2),q.number(3),q.number(4),q.number(5),
             q.text(6),q.text(7),q.text(8),q.text(9),q.text(10),q.text(11),q.text(12),q.text(13),
-            q.text(14),q.text(15),int(q.number(16))};
+            q.text(14),q.text(15),int(q.number(16)),{}};
 }
 
 Transfer Storage::transferAt(size_t& index,size_t& count) const {
@@ -2267,7 +2314,8 @@ Transfer Storage::transferAt(size_t& index,size_t& count) const {
     return q.row()?readTransfer(q):Transfer{};
 }
 
-Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop) {
+Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop,Id recovery,
+                           const std::function<bool(const Text&)>& silentConfirmation) {
     ensure(ready() && !active.on(L"dry") && safeScope(active) && locationIssue(active).empty(),
            L"Live staging requires separate, verified locations.");
     if (!snapshot.complete) return L"Staging waiting for Plex";
@@ -2277,18 +2325,37 @@ Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop) {
     for (auto& row:report.rows) if (row.source.role==L"Source") current.emplace(row.key(),&row);
     std::vector<Transfer> jobs;
     {
-        Query q(*state,"SELECT * FROM transfers WHERE phase IN ('Approved','Waiting') ORDER BY id");
+        Query q(*state,recovery?
+            "SELECT * FROM transfers WHERE id=? AND phase='Review' AND owner<>''":
+            "SELECT * FROM transfers WHERE phase IN ('Approved','Waiting') ORDER BY id");
+        if (recovery) q.bind(1,recovery);
         while (q.row()) jobs.push_back(readTransfer(q));
     }
     int done=0,waiting=0,review=0;
     Text reason;
     for (auto& job:jobs) {
         if (stop && stop()) break;
+        {
+            Query folder(*state,"SELECT anchor FROM transfer_folders WHERE job=?");
+            folder.bind(1,job.id);
+            if (folder.row()) job.anchor=folder.text();
+        }
+        if (recovery) {
+            ensure(fs::is_regular_file(job.target),L"No published file here. Select the source again in Coverage.");
+            // Schema 11 did not capture a directory ID. Only a new, explicit
+            // published-file review can bind one for an older journal entry.
+            if (job.anchor.empty()) job.anchor=stagingAnchor(job.target);
+            job.phase=L"Approved";job.reason.clear();
+            record(Outcome::Completed,L"Recovery approved",job.target);
+        }
         auto save=[&](const Transfer& t) {
             Transaction tx(*state);
             Query q(*state,"UPDATE transfers SET temp=?,owner=?,phase=?,reason=?,failures=? WHERE id=?");
-            q.bind(1,t.temp);q.bind(2,t.owner);q.bind(3,t.phase);q.bind(4,t.reason);
+            // A recovery approval permits this verification only, never an automatic retry later.
+            q.bind(1,t.temp);q.bind(2,t.owner);q.bind(3,recovery && t.phase!=L"Staged"?L"Review":t.phase);q.bind(4,t.reason);
             q.bind(5,t.failures);q.bind(6,t.id);q.row();
+            Query folder(*state,"INSERT OR REPLACE INTO transfer_folders VALUES(?,?)");
+            folder.bind(1,t.id);folder.bind(2,t.anchor);folder.row();
             if (t.phase==L"Staged") {
                 Query history(*state,"INSERT INTO path_history VALUES(?,?,?)");
                 history.bind(1,t.file);history.bind(2,t.target);history.bind(3,time(nullptr));history.row();
@@ -2309,6 +2376,7 @@ Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop) {
             // The engine still checks ownership and the complete digest.
             bool published=!job.owner.empty() && !fs::exists(job.source,ec) && !ec && fs::exists(job.target,ec);
             bool valid=false;
+            const Proposal* selected=nullptr;
             Query items(*state,"SELECT plan_key,proposed,status,detail FROM transfer_items WHERE job=?");
             items.bind(1,job.id);
             while (items.row()) {
@@ -2316,6 +2384,7 @@ Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop) {
                 if (it==current.end()) {valid=false;break;}
                 auto& row=*it->second;
                 auto& c=row.source;
+                selected=&row;
                 valid=row.eligible && c.file==job.file && c.revision==job.revision && c.path==job.source &&
                     c.root==job.root && c.changed==job.changed && c.physical==job.physical &&
                     c.digest==job.digest && c.modified==job.modified && c.bytes==job.size &&
@@ -2323,10 +2392,39 @@ Text Storage::runTransfers(const PlexSnapshot& snapshot,const Canceled& stop) {
                     row.decision!=L"Deferred" && row.decision!=L"Rejected";
                 if (!valid) break;
             }
-            if (!valid && !published) {
+            if (job.anchor.empty()) {
+                job.phase=L"Review";job.reason=L"Missing folder identity. Confirm the destination again.";save(job);
+            } else if (!valid && !published && sourceBusy(job.source)) {
+                job.phase=L"Waiting";job.reason=L"Waiting for source lock";save(job);
+            } else if (!valid && !published) {
                 job.phase=L"Review";job.reason=L"Source or coverage changed";save(job);
-            } else transfer(job,active,save,stop,false,published);
+            } else {
+                Text issue;
+                if (!published) {
+                    issue=downloadIssue(active,job.source);
+                    if (issue.empty()) {
+                        Query cache(*state,"SELECT result FROM staging_integrity WHERE digest=?");
+                        cache.bind(1,job.digest);
+                        if (!integrity && cache.row()) issue=cache.text();
+                        else {
+                            issue=integrity?integrity(selected->source,active,stop):stagingIntegrity(selected->source,active,stop);
+                            if (stop && stop()) break;
+                            if (issue==L"Missing audio" && silentConfirmation && silentConfirmation(job.source))
+                                issue.clear();
+                            if (!integrity && issue.empty()) {
+                                Query put(*state,"INSERT OR REPLACE INTO staging_integrity VALUES(?,?)");
+                                put.bind(1,job.digest);put.bind(2,issue);put.row();
+                            }
+                        }
+                    }
+                }
+                if (!issue.empty()) {
+                    job.phase=sourceBusy(job.source)?L"Waiting":L"Review";
+                    job.reason=issue;save(job);
+                } else transfer(job,active,save,stop,false,published,recovery!=0);
+            }
         }
+        if (recovery && job.phase!=L"Staged") job.phase=L"Review";
         if (job.phase==L"Staged") ++done;
         else {
             if (job.phase==L"Review") ++review; else ++waiting;
@@ -2382,7 +2480,7 @@ void Storage::titleSettings(const Settings& settings) {
     active.hosts=settings.hosts;
     active.sources=settings.sources;
     active.plex=settings.plex;
-    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"Encode",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();

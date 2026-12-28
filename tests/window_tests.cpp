@@ -529,6 +529,57 @@ void testScanUi(const fs::path& exe) {
     save(config,original,true);
 }
 
+void testBusyDryRun(const fs::path& exe) {
+    auto root=exe.parent_path(),config=root/L"MOP.settings";
+    auto src=root/L"In",plex=root/L"Plex",stage=root/L"Stage";
+    CHECK(fs::create_directory(src) && fs::create_directory(plex));
+    auto movie=src/L"Coast (2020).mkv";
+    std::ofstream(movie)<<"fixture";
+    auto stamp=fs::file_time_type::clock::now()-std::chrono::hours(1);
+    fs::last_write_time(movie,stamp);
+    stamp=fs::last_write_time(movie);
+    auto s=defaults();
+    s.values[L"dry"]=L"0";s.values[L"data"]=(root/L"Data").wstring();
+    s.values[L"Movie"]=stage.wstring();
+    s.sources.push_back(rootDefaults(true));s.sources.front()[L"path"]=src.wstring();
+    s.plex.push_back(rootDefaults(false));s.plex.front()[L"path"]=plex.wstring();
+    save(config,s,false);
+    {
+        Storage db(s);db.open();ScanControl scan;
+        db.scan(s,ScanMode::Full,-1,scan);
+        db.identify(s,[](const Lookup&){
+            Matches result;Candidate c;c.provider=L"TMDB";c.id=L"10";c.title=L"Coast";c.year=L"2020";
+            result.items.push_back(c);return result;
+        });
+        PlexSnapshot snap;snap.complete=snap.movies=true;
+        db.approveStaging(snap,{db.coverage(snap).rows.at(0)});
+        CHECK(db.pendingTransfers());
+    }
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        checkBanner(h,false);
+        SendMessageW(h,WM_TIMER,3,0);
+        SendMessageW(h,WM_COMMAND,304,0);
+        checkBanner(h,true);
+        Sleep(650);
+        PostMessageW(h,WM_COMMAND,304,0);
+        auto question=app.find(L"#32770");
+        CHECK(controlText(question,1001).find(L"Disable Dry Run")!=Text::npos);
+        closePrompt(question,IDYES);
+        checkBanner(h,false);
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
+    {
+        Storage db(s);db.open();size_t at=0,count=0;
+        CHECK(!db.pendingTransfers() && db.transferAt(at,count).phase==L"Review");
+        CHECK(fs::last_write_time(movie)==stamp && fs::file_size(movie)==7 && !fs::exists(stage));
+    }
+    removeFixtureStorage(root);
+    CHECK(fs::remove(movie) && fs::remove(src) && fs::remove(plex) && fs::remove(config));
+}
+
 int wmain(int argc,wchar_t** argv) try {
     if (argc>4 && Text(argv[1])==L"-v" && Text(argv[2])==L"error") {
         Sleep(10000);
@@ -549,6 +600,7 @@ int wmain(int argc,wchar_t** argv) try {
         CHECK(fs::remove(dir));
         return 0;
     }
+    testBusyDryRun(exe);
     Settings s=defaults();
     s.values.at(L"data")=dir.wstring()+L"\\Data";
     save(config,s,false);

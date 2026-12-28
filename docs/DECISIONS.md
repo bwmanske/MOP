@@ -335,3 +335,7 @@ The user approved addressing all seven review findings. Keep settings writes and
 The user approved Phase 6 and its merge into main. Phase 7 is authorized on `feature/phase-7` from main. Use isolated synthetic fixtures only. Production access and Phase 8 require separate explicit authorization.
 
 Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred. Approval applies only to the reviewed staging move. Existing Plex files must remain untouched.
+
+### Phase 7 pre-merge corrections
+
+The user approved the seven review corrections. Revoke pending approvals when entering Dry Run during background work. Check download completion and media integrity before staging. Bind the approval to the destination directory. Support fresh review of already published moves. Restart safely after a missing partial and wait for temporary locks without charging a retry. Save Live mode selections separately from simulations and execution approvals. Recheck these behaviors on synthetic fixtures before merging.

@@ -34,7 +34,7 @@ enum Command {
     PreviewFile=490,ExternalFile,RevealFile,PlayPair,
     CoverageView=700,BackLibrary,LocalReview,CheckPlex,RefreshPlex,TestPlex,
     PrevCoverage,NextCoverage,PrevEntry,NextEntry,ReviewItem,PickPlan,DeferPlan,SavePlan,ClearPlan,RejectPlan,FindCoverage,FilterCoverage,
-    ResumeTransfers,TransferView,PriorTransfer,NextTransfer,SuspendTransfers,
+    ResumeTransfers,TransferView,PriorTransfer,NextTransfer,SuspendTransfers,RecoverTransfer,
     FirstField=500
 };
 const wchar_t* nav[]={L"Overview",L"Library",L"Review",L"Compare",L"Encoding",L"Quarantine",L"Activity",L"Settings"};
@@ -473,7 +473,7 @@ struct Window {
             if (((running>=LocalReview && running<=SavePlan) || running==RejectPlan || running==ResumeTransfers) && running!=TestPlex) {
                 selectedPlans.clear();
                 filterRows();
-                if (saved.on(L"dry")) for (auto& row:report.rows) if (!row.draft.empty()) {
+                for (auto& row:report.rows) if (!row.draft.empty()) {
                     auto draftRow=row;draftRow.target=row.draft;selectedPlans[row.key()]=std::move(draftRow);
                 }
             } else if (running!=TestPlex && running!=Maintenance) { report={};coverageRows.clear();selectedPlans.clear();cursor=0; }
@@ -504,6 +504,7 @@ struct Window {
             notice=storageStatus;
         }
         running=0;
+        revokePendingMoves();
         if (withdrawOnStop) {
             withdrawOnStop=false;
             try {storage->suspendTransfers();storageStatus=L"Pending moves require fresh approval";}
@@ -1008,11 +1009,13 @@ struct Window {
             path(737,277,L"Staging destination",item.target);
             label(202,366,w-236,std::to_wstring(item.size)+L" bytes   ·   Failed attempts "+
                 std::to_wstring(item.failures)+L" of 4",Bold);
-            label(202,406,w-236,L"Waiting moves retry in Live mode. Review items need a fresh selection in Coverage.",Body,Muted);
+            label(202,406,w-236,L"Waiting moves retry in Live mode. Verify a published file here or reselect the source in Coverage.",Body,Muted);
             if (!saved.on(L"dry") && storage->pendingTransfers()) {
                 child(ResumeTransfers,L"Recheck and resume",202,460,218,38);
                 child(SuspendTransfers,L"Withdraw pending approvals",437,460,252,38);
             }
+            if (!saved.on(L"dry") && item.phase==L"Review" && !item.owner.empty())
+                child(RecoverTransfer,L"Verify published file…",702,460,222,38);
             label(202,531,w-236,storageStatus,Body,Muted);
         } catch (...) {label(202,145,w-240,L"Cannot read the staging journal. Check database access.",Bold);}
     }
@@ -1022,7 +1025,7 @@ struct Window {
     void retryTransfers() {
         if (!available() || saved.on(L"dry") || closeAfterTask || GetTickCount64()<nextTransferCheck) return;
         try {
-            if (storage->pendingTransfers()) coverageAction(ResumeTransfers);
+            if (revokePendingMoves() && storage->pendingTransfers()) coverageAction(ResumeTransfers);
         } catch (...) { notice=L"Check staging queue and database access"; }
     }
     std::atomic<bool> suppressAutoRefresh{false};
@@ -1128,8 +1131,23 @@ struct Window {
             }
             return;
         }
-        if (id==ResumeTransfers && (saved.on(L"dry") || !storage->pendingTransfers())) return;
-        if (id==ClearPlan) { if (saved.on(L"dry")) storage->planDraft(nullptr,true);selectedPlans.clear();refresh();return; }
+        if (!saved.on(L"dry") && !revokePendingMoves()) return;
+        long long recovery=0;
+        if (id==RecoverTransfer) {
+            if (saved.on(L"dry")) return;
+            size_t count=0;
+            auto item=storage->transferAt(transferIndex,count);
+            if (item.phase!=L"Review" || item.owner.empty()) return;
+            if (!fs::is_regular_file(item.target)) {warn(L"No published file found. Select the source again in Coverage.");return;}
+            Text question=L"Verify the published staging file? If the unchanged original still exists, "
+                L"this approves its removal only after both files and current coverage are verified.\n\n"+
+                item.source+L"\n→ "+item.target;
+            if (MessageBoxW(hwnd,question.c_str(),L"Recover staging move",MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
+            recovery=item.id;
+            id=ResumeTransfers;
+        }
+        if (!recovery && id==ResumeTransfers && (saved.on(L"dry") || !storage->pendingTransfers())) return;
+        if (id==ClearPlan) { storage->planDraft(nullptr,true);selectedPlans.clear();refresh();return; }
         if (id==FilterCoverage) {
             coverageFilter=(coverageFilter+1)%7;
             filterRows();refresh();return;
@@ -1164,7 +1182,7 @@ struct Window {
             else if (id==ReviewItem) { page=Review;filterIndex=0;resetTitle(p.source.file); }
             else if (id==PickPlan && p.eligible && !p.target.empty()) {
                 if (selectedPlans.count(p.key())) {
-                    if (saved.on(L"dry")) storage->planDraft(&p,true);
+                    storage->planDraft(&p,true);
                     selectedPlans.erase(p.key());
                 } else {
                     auto name=caption(GetDlgItem(hwnd,734));
@@ -1182,7 +1200,7 @@ struct Window {
                     auto issue=destinationIssue(p.target);
                     if (!issue.empty()) {warn(issue);return;}
                     if (!p.block.empty() && p.target==p.proposed) {warn(p.block);return;}
-                    if (saved.on(L"dry")) storage->planDraft(&p,false);
+                    storage->planDraft(&p,false);
                     selectedPlans.emplace(p.key(),p);
                 }
             } else if (id==DeferPlan || id==RejectPlan) choices.push_back(p);
@@ -1213,7 +1231,7 @@ struct Window {
         suppressAutoRefresh=saved.on(L"dry");
         storageStatus=(id==ResumeTransfers || (id==SavePlan && !saved.on(L"dry")))?
             L"Rechecking Plex and staging approved originals…":L"Checking library records…";
-        task=std::async(std::launch::async,[this,id,settings=saved,dry=saved.on(L"dry"),choices=std::move(choices)] {
+        task=std::async(std::launch::async,[this,id,recovery,settings=saved,dry=saved.on(L"dry"),choices=std::move(choices)] {
             if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) throw StorageError{L"Cannot start Plex services."};
             struct Apartment { ~Apartment(){RoUninitialize();} } apartment;
             PlexSnapshot snapshot;
@@ -1242,7 +1260,13 @@ struct Window {
                 storage->titleSettings(settings);
                 if (stopTitles) throw StorageError{L"Staging interrupted"};
                 if (id==SavePlan) storage->approveStaging(snapshot,choices);
-                summary=storage->runTransfers(snapshot,[this]{return stopTitles.load();});
+                summary=storage->runTransfers(snapshot,[this]{return stopTitles.load();},recovery,
+                    [this,id,recovery](const Text& source){
+                        if (stopTitles || (id!=SavePlan && !recovery)) return false;
+                        Text question=L"No audio stream was detected. Confirm this is intentionally silent and remember "
+                            L"the exception for this exact content?\n\n"+source;
+                        return MessageBoxW(hwnd,question.c_str(),L"Silent video review",MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)==IDYES;
+                    });
             } else if (!choices.empty()) {
                 if (stopTitles) throw StorageError{L"Review stopped"};
                 storage->titleSettings(settings);
@@ -1847,6 +1871,17 @@ struct Window {
     bool discard() {
         return saved==draft || ask(L"Discard unsaved settings?");
     }
+    bool revokeBeforeLive=false;
+    bool revokePendingMoves() {
+        if (!revokeBeforeLive) return true;
+        if (!available()) return false;
+        try {
+            storage->enterDryRun();
+            selectedPlans.clear();report={};coverageRows.clear();cursor=0;
+            revokeBeforeLive=false;
+        } catch (...) { notice=L"Cannot withdraw pending approvals. Check storage."; }
+        return !revokeBeforeLive;
+    }
     void enableDryRun() {
         if (busy() && (running==SavePlan || running==ResumeTransfers)) {
             if (ask(L"Interrupt staging and switch to Dry Run once writes stop? Choose No to wait in Live mode.")) {
@@ -1857,10 +1892,9 @@ struct Window {
             return;
         }
         selectedPlans.clear();
-        if (available()) {
-            try {storage->suspendTransfers();}
-            catch (...) {notice=L"Cannot suspend stored moves. Check the database.";}
-        }
+        // A scan or backup may own the writer. Finish revocation when it yields.
+        revokeBeforeLive=true;
+        revokePendingMoves();
         suppressAutoRefresh=true;
         // Protection takes effect even when the disk is unavailable.
         saved.values.at(L"dry")=draft.values.at(L"dry")=L"1";
@@ -1891,6 +1925,9 @@ struct Window {
         }
         if (storage && !storage->safeScope(next)) {
             warn(L"Move the Data Folder or backup location in Settings and restart before reusing the old folder for media.");return false;
+        }
+        if (!next.on(L"dry") && !revokePendingMoves()) {
+            warn(L"Finish withdrawing stored approvals before enabling Live mode.");return false;
         }
         if (saved.on(L"dry") && !next.on(L"dry") &&
             !ask(L"Disable Dry Run? Live mode permits filesystem changes, including moves and automatic deletion. This choice persists across restarts. Plex checks may refresh libraries. Staging requires fresh approval. Approved moves may resume automatically.")) return false;
@@ -2027,7 +2064,7 @@ struct Window {
         }
         if (code!=BN_CLICKED) return;
         notice.clear();
-        if (id>=CoverageView && id<=SuspendTransfers) {
+        if (id>=CoverageView && id<=RecoverTransfer) {
             try { coverageAction(id); }
             catch (const StorageError& e) {warn(e.message);}
             catch (...) {warn(L"Cannot update coverage. Check storage and folder settings.");}

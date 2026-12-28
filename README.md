@@ -103,7 +103,9 @@ Choose eligible rows and **Save simulation** to persist staging previews. A simu
 
 Use only isolated fixtures. **Live mode can move originals.** In **Library → Coverage**, check Plex again, select eligible rows and choose **Review moves**. Confirm each source and its exact destination. Multiple selected episodes in one file share a move. MOP verifies copied bytes before removing the source. No encoding, quarantine or Plex replacement is included.
 
-**Staging history** shows the original, destination, status and failed attempts. While Live mode is enabled, approved moves can resume after restarting. Withdraw pending approvals to prevent retries. Switching to Dry Run or restoring a database backup requires fresh approval for pending work.
+**Staging history** shows the original, destination, status and failed attempts. While Live mode is enabled, approved moves can resume after restarting. Withdraw pending approvals to prevent retries. Switching to Dry Run or restoring a database backup requires fresh approval for pending work. Live drafts return after a matching coverage check. Use **Verify published file** for an interrupted move that already reached its destination. Other review items need a new selection.
+
+Configure FFprobe and FFmpeg for staging checks. MOP checks for associated temporary downloads and samples the video and audio before moving the original. A locked file waits. A missing partial restarts within the retry budget. A changed destination folder requires review.
 
 Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
 

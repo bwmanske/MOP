@@ -139,9 +139,9 @@ A movie with required forced English translations uses selectable subtitles in a
 
 ### Phase 7 desktop workflow
 
-1. Use **Review live mode** only in an isolated workspace. Confirm the mode change, then open **Library → Coverage → Check Plex**. Select the eligible rows again. Dry Run drafts do not authorize a move.
-2. Choose **Review moves** and inspect each source and its destination. Choosing No cancels the submission. Approving all selections starts a new Plex check before staging. The shared North Pier source moves once, with episode 02 recorded for later processing.
-3. Open **Staging history** to see both paths, status and the number of failed attempts. Waiting jobs are checked automatically in Live mode. **Recheck and resume** triggers an earlier check. Review items require a fresh selection. Check **Activity** for errors and verified moves.
+1. Use **Review live mode** only in an isolated workspace. Confirm the mode change, then open **Library → Coverage → Check Plex**. Select the eligible rows again. MOP saves live selections separately. After a restart, **Check Plex** restores matching selections for review. Neither draft type authorizes a move.
+2. Choose **Review moves** and inspect each source and its destination. Choosing No cancels the submission. Approving all selections starts a new Plex check before staging. Resolve any matching temporary download work or failed media checks before retrying. Confirm a missing audio track only when the work is intentionally silent. The shared North Pier source moves once, with episode 02 recorded for later processing.
+3. Open **Staging history** to see both paths, status and the number of failed attempts. Waiting jobs are checked automatically in Live mode. **Recheck and resume** triggers an earlier check. For an interrupted move that already reached its destination, choose **Verify published file** and review both paths. Confirmation allows MOP to retire a remaining original only after verification. If nothing reached the destination, select the source again in Coverage. Check **Activity** for errors and verified moves.
 4. **Withdraw pending approvals** keeps originals and partial files in place. During a transfer, **Switch to Dry Run** lets you interrupt or wait. If you choose to wait, switch again when the transfer finishes. Verify the Dry Run banner before treating the workspace as protected.
 
 ### Longer-term mockup
