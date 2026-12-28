@@ -66,6 +66,8 @@ struct PreviousFile {
     bool known=false;
 };
 using Charge=std::function<bool(unsigned)>;
+// Hash the specified bytes from the current position of an already locked file.
+DWORD checksum(HANDLE,const Charge&,Observation&);
 DWORD inspectFile(const fs::path&,Observation&,const PreviousFile&,bool full,
                   time_t now,long long interval,const Charge&);
 struct Checkpoints {

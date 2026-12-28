@@ -43,6 +43,7 @@ struct Hash {
         if (provider) BCryptCloseAlgorithmProvider(provider,0);
     }
 };
+}
 DWORD checksum(HANDLE input,const Charge& charge,Observation& item) {
     Hash h;
     if (BCryptOpenAlgorithmProvider(&h.provider,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0 ||
@@ -65,7 +66,6 @@ DWORD checksum(HANDLE input,const Charge& charge,Observation& item) {
         item.digest+=hex[byte&15];
     }
     return ERROR_SUCCESS;
-}
 }
 
 long long ScanLimits::reserve(const Text& host,unsigned bytes,int hour,long long millis) {

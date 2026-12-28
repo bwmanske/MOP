@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–5 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–6 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 is in development. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -30,7 +30,7 @@ The tests use synthetic data. The junction test requires a local NTFS build fold
 
 - Open **Settings** with **Ctrl+,**. Select **Appearance** to preview Light or Dark. Use **Ctrl+S** to save or **Discard** to revert unsaved edits.
 - In **Locations**, use **+ Source** or **+ Plex**, then select a row to edit its full path. Separate exclusions with semicolons. Select **Temporary work** to configure the subtree excluded from future scanning, monitoring and cleanup. It may be inside a Source folder. The safety panel checks configured paths and resolves local junctions, including missing leaf folders. It does not verify access to offline shares. **Scanning** edits the interval for the selected folder. **Limits** separates global limits from computer-specific limits.
-- **Review live mode** requires confirmation and saves the mode separately. The mode banner stays fixed when scrolling. **Switch to Dry Run** activates protection immediately, even when folders overlap. MOP opens conflicting startup settings in Dry Run so you can correct them in Locations. If the mode cannot be saved, a warning explains that protection applies to this session only. Imports preserve the current mode. **Start with Windows** is a separate per-user Windows change requiring confirmation. It is excluded from imports and exports.
+- **Review live mode** requires confirmation and saves the mode separately. The mode banner stays fixed when scrolling. **Switch to Dry Run** works even when folders overlap. During staging, interrupt the transfer or wait for it to finish. The banner stays in Live mode until writes stop. MOP opens conflicting startup settings in Dry Run so you can correct them in Locations. If the mode cannot be saved, a warning explains that protection applies to this session only. Imports preserve the current mode. **Start with Windows** is a separate per-user Windows change requiring confirmation. It is excluded from imports and exports.
 - Settings use a versioned UTF-16 file named `MOP.settings` beside the executable, with a per-user fallback in `%APPDATA%\MediaOrganizer` for read-only installations. **Recovery** shows its location. Keep exports private because they include folder and tool paths. Export to a new filename.
 - **Encoding** checks local Windows executable format and expected filenames without running utilities. Non-local tools remain unchecked. Availability does not establish version or preset compatibility.
 - Version 1 settings load with the temporary path blank. Saving uses version 2. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
@@ -97,7 +97,15 @@ The viewer test covers selection changes, failed seeks and recovery, final frame
 
 Open **Library → Coverage → Local review** for offline inventory review. Use **Check Plex** only with an authorized server. Settings reads `PLEX_URL` and `PLEX_TOKEN` from the environment. Use an HTTPS origin or HTTP on loopback. **Settings → Services** can test the connection. A completed coverage check in live mode may request a grouped Plex library refresh for disk-only files. In Dry Run refreshes always require a manual request.
 
-Choose eligible rows and **Save simulation** to persist staging previews. No staging transfers, encodes, Plex replacements or deletions are implemented. The coverage tests use isolated files and simulated server responses. Run `ctest -C Release -R coverage --output-on-failure` in the build directory.
+Choose eligible rows and **Save simulation** to persist staging previews. A simulation never authorizes execution. The coverage tests use isolated files and simulated server responses. Run `ctest -C Release -R coverage --output-on-failure` in the build directory.
+
+## Review Phase 7
+
+Use only isolated fixtures. **Live mode can move originals.** In **Library → Coverage**, check Plex again, select eligible rows and choose **Review moves**. Confirm each source and its exact destination. Multiple selected episodes in one file share a move. MOP verifies copied bytes before removing the source. No encoding, quarantine or Plex replacement is included.
+
+**Staging history** shows the original, destination, status and failed attempts. While Live mode is enabled, approved moves can resume after restarting. Withdraw pending approvals to prevent retries. Switching to Dry Run or restoring a database backup requires fresh approval for pending work.
+
+Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
 
 See the [requirements](docs/REQUIREMENTS.md), [detailed design](docs/DETAILED_DESIGN.md), [decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md).
 

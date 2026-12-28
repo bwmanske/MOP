@@ -355,6 +355,20 @@ void testScanUi(const fs::path& exe) {
     fs::last_write_time(film,fs::file_time_type::clock::now()-std::chrono::hours(1));
     auto stamp=fs::last_write_time(film);
     save(config,s,true);
+    // Exercise staging navigation separately from the timed scan scenario.
+    {
+        Child app(exe);
+        auto h=app.find(L"MOP.Main");
+        click(h,101);
+        click(h,700);
+        click(h,719);
+        CHECK(!GetDlgItem(h,718) && !GetDlgItem(h,722));
+        checkBanner(h,true);
+        click(h,701);
+        CHECK(GetDlgItem(h,702));
+        PostMessageW(h,WM_CLOSE,0,0);
+        app.wait();
+    }
     auto checkFile=[&](HWND h,const Text& expected) {
         for (int i=0;i<250;++i) {
             if (controlText(h,472)==expected) return;
@@ -384,16 +398,24 @@ void testScanUi(const fs::path& exe) {
         for (int i=0;i<250 && !GetDlgItem(h,730);++i) Sleep(20);
         CHECK(controlText(h,730).find(L"Check Plex credentials")!=Text::npos);
         click(h,701);
+        // Complete the two startup timers before exercising the review buttons.
+        // Both can rebuild the page between a button notification and its assertion.
+        SendMessageW(h,WM_TIMER,5,0);
+        checkFile(h,film.filename().wstring());
+        SendMessageW(h,WM_TIMER,3,0);
         click(h,102);
+        stableControl(h,432);
         CHECK(controlText(h,432)==film.wstring());
         CHECK(GetDlgItem(h,490) && GetDlgItem(h,491) && GetDlgItem(h,492));
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
         click(h,443);
+        stableControl(h,444);
         CHECK(controlText(h,444).find(L"(1)")!=Text::npos);
         click(h,444);
         for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
         click(h,445);
+        stableControl(h,432);
         CHECK(!GetDlgItem(h,444));
         click(h,420);
         for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
@@ -417,6 +439,11 @@ void testScanUi(const fs::path& exe) {
         auto h=app.find(L"MOP.Main");
         click(h,101);
         click(h,385);
+        checkFile(h,film.filename().wstring());
+        SendMessageW(h,WM_TIMER,5,0);
+        checkFile(h,film.filename().wstring());
+        SendMessageW(h,WM_TIMER,3,0);
+        click(h,101);
         checkFile(h,film.filename().wstring());
         click(h,380);
         checkFile(h,another.filename().wstring());
@@ -469,6 +496,7 @@ void testScanUi(const fs::path& exe) {
         click(h,381);
         for (int i=0;i<250 && GetDlgItem(h,383);++i) Sleep(20);
         click(h,103);
+        stableControl(h,484);
         CHECK(controlText(h,484).find(L"SHA-256")!=Text::npos);
         CHECK(GetDlgItem(h,493) && controlText(h,486).find(L"Identical bytes")!=Text::npos);
         click(h,450);

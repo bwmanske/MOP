@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–5 are approved and merged. Phase 6 is authorized. Phase 7 and production access remain on hold.
+**Phase**  Phases 1–6 are approved and merged. Phase 7 is authorized. Phase 8 and production access remain on hold.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -191,7 +191,7 @@ Use measured outcomes from labeled examples to calibrate confidence. Inputs incl
 
 **Review.** Group rows by movie or series and season. Display individual physical copies, source duplicates, discrepancies and quality guidance. Resolve spelling and file naming before submission. A shared source has one staging path and a separate selection per required episode. Check for competing sources and target collisions across both submitted and previously saved plans. Block changed evidence before saving. Record simulations only in Dry Run.
 
-**Persistence.** Schema 10 adds staging proposals, season totals and Plex connection health. Store selected drafts separately from saved simulations. Match each selection by source file, revision, identity, physical stamp, status and proposed path. Retain the source root and path. Record the reviewed subset and its simulated activity in one transaction. Recheck source revisions and the actual edited destination before restoring drafts. Mark stale selections for review. Stop checks between files and during retry waits without publishing incomplete coverage. Recheck server coverage to resume selections after restart. No media execution is included.
+**Persistence.** Schema 10 adds staging proposals, season totals and Plex connection health. Store selected drafts separately from saved simulations. Match each selection by source file, revision, identity, physical stamp, status and proposed path. Retain the source root and path. Record the reviewed subset and its simulated activity in one transaction. Recheck source revisions and the actual edited destination before restoring drafts. Mark stale selections for review. Stop checks between files and during retry waits without publishing incomplete coverage. Recheck server coverage to resume selections after restart. Phase 6 simulations remain separate from Phase 7 execution.
 
 ## 6. Approval, execution and recovery
 
@@ -215,6 +215,14 @@ Every proposal carries the original path, current revision, desired destination,
 **Staging moves.** On approval, move source media to TV Destination or Movie Destination using the transfer lifecycle above. Record the source drive identifier and original path before starting. Preserve that identity when the current path changes. For same-volume moves verify the rename. For moves requiring a copy verify the destination before removing the source. Reconcile an interrupted move before submitting the staged file for processing.
 
 **Temporary file cleanup.** Outside Dry Run, automatically remove a partial transfer or incomplete encode only if it cannot safely resume, the producing job has stopped, every original is intact and the job record positively identifies the temporary file. Recheck file identity immediately before deletion and log the result. A matching filename alone is insufficient. If ownership or source integrity is uncertain, retain the file for review.
+
+### Phase 7 staging implementation
+
+Schema 11 stores a transfer per physical source with separate records for the selected episodes or edition. Each transfer retains the original root, physical identifier, revision, source path, destination volume and path, SHA-256 digest, temporary file ownership and failure count. Migration preserves version 10 staging proposals without promoting them to approvals. Restored backups cannot reactivate pending approvals.
+
+The desktop worker serializes transfers. Before dispatch it checks current Plex coverage and inventory evidence. The transfer engine checks the approved source under a handle that denies other writers and replacement. It rejects reparse points, multiple links, changed identities and occupied destinations. A local same-volume move uses a non-replacing handle rename. Other moves use a unique temporary file with its identity recorded before copying. Capacity checks account for an owned partial and the configured reserve. SHA-256 covers the entire source, copied file and reopened final destination. Source removal uses the original handle only after successful publication and verification.
+
+The journal distinguishes approved, waiting, review and staged files. A verified move updates path history, removes the old location from available inventory and writes actual Activity in one transaction. On recovery, reconcile any already published file by identity and digest. If both copies remain, revalidate the original before retiring it. Offline or low-space waits do not consume the three retries. Stop and withdrawal revoke pending approvals. On exit, interrupted transfers remain eligible for revalidation on the next live startup.
 
 ## 7. Encoding, track selection and delivery
 

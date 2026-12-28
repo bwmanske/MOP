@@ -82,8 +82,11 @@ bool currentVideo(const Copy& c) {
         c.physical.empty() || c.digest.size()!=64 || c.bytes<=0) return false;
     Observation o{};
     o.size=c.bytes; o.modifiedTicks=c.modified;
-    return inspectFile(c.path,o,{},false,0,0,[](unsigned){return true;})==ERROR_SUCCESS &&
-        o.physical==c.physical && o.changeTicks==c.changed && o.singleLink;
+    if (inspectFile(c.path,o,{},false,0,0,[](unsigned){return true;})!=ERROR_SUCCESS) return false;
+    auto id=locationIdentity(c.path);
+    if (id.rfind(L"\\\\",0)==0 && id.rfind(L"\\\\?\\",0)!=0)
+        o.physical=id.substr(2,id.find(L'\\',2)-2)+L"/"+o.physical;
+    return o.physical==c.physical && o.changeTicks==c.changed && o.singleLink;
 }
 Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) {
     const auto& probe=settings.values.at(L"FFprobe");

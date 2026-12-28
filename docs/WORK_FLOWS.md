@@ -1,10 +1,10 @@
 # MOP — Workflows and screen mockups
 
-**Approved workflows and mockups • Phase 6 coverage and staging review**
+**Approved workflows and mockups • Phase 7 staging and recovery**
 
 A TV season arrives in one file. Plex already has two of its three episodes. How do you add the missing episode without losing the source or replacing the episodes you want to keep?
 
-Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage, activity and read-only inventory scans. Media processing remains inactive. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
+Follow **North Pier** through screens 1–3 and 5–7. Screen 4 is a separate movie comparison. The titles, paths, images and results are illustrative. These are static mockups. The screens describe the approved product direction. The Phase 2 review covers storage, activity and read-only inventory scans. Phase 7 enables explicitly approved staging only. Encoding and quarantine screens still illustrate future work. The [requirements](REQUIREMENTS.md) and [decisions](DECISIONS.md) govern behavior.
 
 | If you want to… | Start here |
 |---|---|
@@ -83,7 +83,7 @@ Choose **Select file** on each video, moving between files with **Next file** an
 4. Inspect the proposed destination for each missing episode or new movie edition. Edit the filename if necessary. Keep its original extension. **Select item** saves a draft. Recheck Plex after a restart to recover matching selections. **Remove selection** removes one draft. **Clear selection** clears all drafts.
 5. Select other rows as needed and choose **Save simulation**. MOP checks coverage again and records the selection in SQLite and simulated Activity. Select only one copy of each episode or movie edition. A collision or change prevents the batch from being saved. Remove the affected selection and submit the rest. **Defer item** and **Reject item** save review decisions only.
 
-For the example below the Phase 6 selection is episode 02, with a single proposed staging path for the shared source. Boundary selection, live transfers, quarantine and encoding remain future work.
+For the example below the Phase 6 selection is episode 02, with a single proposed staging path for the shared source. Boundary selection, quarantine and encoding remain future work.
 
 ## Screen 3. Season review
 
@@ -136,6 +136,15 @@ Use linked positioning to inspect corresponding scenes. Adjust the half-second o
 A movie with required forced English translations uses selectable subtitles in an MKV. No subtitle may be burned into the picture. For an approved combination, protect both contributing originals until the new output passes all checks.
 
 ## Screen 5. Live approval
+
+### Phase 7 desktop workflow
+
+1. Use **Review live mode** only in an isolated workspace. Confirm the mode change, then open **Library → Coverage → Check Plex**. Select the eligible rows again. Dry Run drafts do not authorize a move.
+2. Choose **Review moves** and inspect each source and its destination. Choosing No cancels the submission. Approving all selections starts a new Plex check before staging. The shared North Pier source moves once, with episode 02 recorded for later processing.
+3. Open **Staging history** to see both paths, status and the number of failed attempts. Waiting jobs are checked automatically in Live mode. **Recheck and resume** triggers an earlier check. Review items require a fresh selection. Check **Activity** for errors and verified moves.
+4. **Withdraw pending approvals** keeps originals and partial files in place. During a transfer, **Switch to Dry Run** lets you interrupt or wait. If you choose to wait, switch again when the transfer finishes. Verify the Dry Run banner before treating the workspace as protected.
+
+### Longer-term mockup
 
 Return to North Pier. **Review live mode** warns that enabling live operation permits filesystem changes, including approved automatic cleanup. Confirming the mode change leaves the earlier simulated actions awaiting fresh approval. The screen below shows the reviewer’s new live selections.
 
@@ -195,4 +204,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–5 are approved and merged. Phase 6 is authorized. Phase 7 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–6 are approved and merged. Phase 7 is authorized. Phase 8 requires separate approval.

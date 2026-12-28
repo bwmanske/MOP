@@ -162,6 +162,21 @@ void seasonWorkflow(const fs::path& root) {
     snap.parts[0].episode=2;
     auto changed=find(db.coverage(snap),L"E02");
     CHECK(!changed.eligible && changed.decision==L"Needs review");
+    snap.parts[0].episode=1;
+    bool blocked=false;
+    try {db.approveStaging(snap,{missing});} catch (const StorageError&) {blocked=true;}
+    CHECK(blocked && !db.pendingTransfers() && !fs::exists(stage));
+    s.values[L"dry"]=L"0";
+    db.titleSettings(s);
+    CHECK(!db.pendingTransfers());
+    db.approveStaging(snap,{missing});
+    CHECK(db.pendingTransfers() && fs::exists(pack));
+    db.suspendTransfers();
+    CHECK(!db.pendingTransfers() && fs::exists(pack));
+    db.approveStaging(snap,{missing});
+    CHECK(db.runTransfers(snap).find(L"Staged 1")!=Text::npos);
+    CHECK(fs::exists(missing.target) && !fs::exists(pack) && fs::exists(other));
+    CHECK(!db.pendingTransfers() && db.events(0,10,true).size()==1);
 }
 void persist(const fs::path& root) {
     auto src=root/L"in",plex=root/L"plex",dest=root/L"movie";

@@ -58,3 +58,6 @@
 !/src/coverage.h
 !/src/coverage.cpp
 !/tests/coverage_tests.cpp
+!/src/staging.cpp
+!/src/staging.h
+!/tests/staging_tests.cpp

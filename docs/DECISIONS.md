@@ -329,3 +329,9 @@ The user approved movie and TV reconciliation, Plex coverage verification, group
 ### Phase 6 pre-merge corrections
 
 The user approved addressing all seven review findings. Keep settings writes and active storage outside media folders. Track both sides of conflicting Plex records, preserve edition labels and revalidate stored plans and drafts. Apply the service failure policy to Plex reads and support cancellation throughout coverage checks. Repeat regression testing, the independent Dry Run safety audit and the pre-merge review using isolated synthetic data. Merge and Phase 7 remain on hold.
+
+## Phase 7 authorization
+
+The user approved Phase 6 and its merge into main. Phase 7 is authorized on `feature/phase-7` from main. Use isolated synthetic fixtures only. Production access and Phase 8 require separate explicit authorization.
+
+Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred. Approval applies only to the reviewed staging move. Existing Plex files must remain untouched.

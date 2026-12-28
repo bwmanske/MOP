@@ -49,11 +49,17 @@ int main() try {
         db.open();
         db.remember(decision);
     }
-    auto ninth=[&] { query(dbFile,"DROP TABLE staging_plans;DROP TABLE season_totals;DELETE FROM provider_health WHERE tv=2;PRAGMA user_version=9;"); };
+    auto tenth=[&] { query(dbFile,"DROP TABLE transfer_items;DROP TABLE transfers;PRAGMA user_version=10;"); };
+    tenth();
+    {
+        Storage prior(s);prior.open();
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
+    }
+    auto ninth=[&] { tenth();query(dbFile,"DROP TABLE staging_plans;DROP TABLE season_totals;DELETE FROM provider_health WHERE tv=2;PRAGMA user_version=9;"); };
     ninth();
     {
         Storage prior(s);prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     ninth();
     query(dbFile,"DROP TABLE quality;CREATE TABLE quality(digest TEXT PRIMARY KEY REFERENCES visual_cache(digest) ON DELETE CASCADE,\n"
@@ -62,28 +68,28 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     auto seventh=[&] { ninth(); query(dbFile,"DROP TABLE quality;PRAGMA user_version=7;"); };
     seventh();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     auto sixth=[&] { seventh(); query(dbFile,"DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;"); };
     sixth();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     auto fifth=[&] { sixth(); query(dbFile,"DROP TABLE visual_match;DROP TABLE visual_cache;PRAGMA user_version=5;"); };
     fifth();
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     auto fourth=[&] {
         fifth();
@@ -93,7 +99,7 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     auto previous=[&] {
         fourth();
@@ -104,7 +110,7 @@ int main() try {
     {
         Storage prior(s);
         prior.open();
-        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==10);
+        CHECK(prior.decisions().at(0)==decision && query(dbFile,"PRAGMA user_version")==11);
     }
     previous();
     // Upgrade a previous scan database with a real decision still present.
@@ -114,7 +120,7 @@ int main() try {
         Storage prior(s);
         prior.open();
         CHECK(prior.decisions().at(0)==decision);
-        CHECK(query(dbFile,"PRAGMA user_version")==10);
+        CHECK(query(dbFile,"PRAGMA user_version")==11);
     }
     // Recreate the exact version 1 structure, including the existing decision.
     previous();
@@ -139,7 +145,7 @@ int main() try {
         CHECK(retry.total==1 && summary(db,L"Plex").status==L"Complete");
         CHECK(!db.scanDue(s,now+600));
     }
-    CHECK(query(dbFile,"PRAGMA user_version")==10);
+    CHECK(query(dbFile,"PRAGMA user_version")==11);
     {
         Storage db(s);
         db.open();

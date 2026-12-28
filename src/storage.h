@@ -2,6 +2,7 @@
 #include "scan.h"
 #include "identity.h"
 #include "coverage.h"
+#include "staging.h"
 #include <atomic>
 #include <ctime>
 #include <functional>
@@ -48,6 +49,7 @@ class Storage {
     std::unique_ptr<State> state;
     Settings active;
     fs::path file, backups;
+    void submit(const PlexSnapshot&,const std::vector<Proposal>&,bool,bool,bool);
     void checkOutput(const fs::path&) const;
     void replace(const fs::path& source);
     void refreshAssessments();
@@ -90,6 +92,11 @@ public:
     void titleSettings(const Settings&);
     Coverage coverage(const PlexSnapshot&,const Canceled& stop={}) const;
     void savePlans(const PlexSnapshot&,const std::vector<Proposal>&,bool defer,bool reject=false);
+    void approveStaging(const PlexSnapshot&,const std::vector<Proposal>&);
+    bool pendingTransfers() const;
+    Transfer transferAt(size_t& index,size_t& count) const;
+    Text runTransfers(const PlexSnapshot&,const Canceled& stop={});
+    void suspendTransfers();
     void planDraft(const Proposal* row,bool remove);
     Text providerHealth(int tv) const;
     void recordProvider(int tv,bool success);
