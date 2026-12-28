@@ -112,6 +112,21 @@ struct Client {
     }
     std::map<Text,int> totals;
     void episodeList(Candidate& c,const Evidence& e) {
+        if (e.season==0 && e.episodes.empty() && !e.episodeTitle.empty()) {
+            // Disc numbering is not authoritative. Offer the official specials
+            // for review without marking any one of them as a match.
+            auto page=fetch(true,L"/v4/series/"+c.id+L"/episodes/official?page=0&season=0");
+            auto list=page.GetNamedObject(L"data").GetNamedArray(L"episodes");
+            for (unsigned i=0;i<list.Size();++i) {
+                auto ep=list.GetObjectAt(i);
+                auto n=field(ep,L"number"),name=field(ep,L"name");
+                if (field(ep,L"seasonNumber")!=L"0" || !validId(n) || name.empty() ||
+                    (!field(ep,L"seriesId").empty() && field(ep,L"seriesId")!=c.id)) continue;
+                c.episodes+=L"S00E"+n+L" "+name+L"\r\n";
+            }
+            if (!c.episodes.empty()) c.episodes=L"Specials for review (first page)\r\n"+c.episodes;
+            return;
+        }
         if (e.ambiguous || e.episodes.empty()) return;
         for (int n:e.episodes) {
             auto season=std::to_wstring(e.season),number=std::to_wstring(n);

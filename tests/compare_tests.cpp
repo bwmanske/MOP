@@ -36,6 +36,14 @@ void scores() {
         return visualPairs({a,b},{{a.digest,original},{b.digest,v}},defaults());
     };
     CHECK(compare(original).at(0).band==L"High confidence");
+    auto dark=original;
+    for (int i:{1,6,12,18,26,29}) dark.frames.replace(i*frameSize,frameSize,frameSize,wchar_t(256));
+    auto dim=compare(dark);
+    CHECK(dim.size()==1 && dim[0].band==L"Possible duplicate" && !dim[0].confirmed);
+    CHECK(dim[0].evidence.find(L"6 low-detail")!=Text::npos);
+    CHECK(recommendation(dim[0]).find(L"Consider")==Text::npos);
+    dark.frames.replace(0,8*frameSize,8*frameSize,wchar_t(256));
+    CHECK(compare(dark).empty());
     auto sparse=original; sparse.dense.clear();
     CHECK(compare(sparse).at(0).score<99);
     auto interrupted=original;
@@ -73,6 +81,49 @@ void scores() {
     CHECK(compare(original).at(0).blocked);
     original.frames.assign(frameCount*frameSize,256);
     CHECK(compare(original).empty());
+}
+void frameRates() {
+    Copy a,b;
+    a.path=L"Documentary.mp4"; b.path=L"Documentary.mkv";
+    a.digest=a.physical=L"a"; b.digest=b.physical=L"b";
+    auto film=fixtureFrames(17),pal=film,other=fixtureFrames(91);
+    film.fpsMilli=23976; film.milliseconds=1001000;
+    pal.fpsMilli=25000; pal.milliseconds=960000;
+    // Simulate different cuts at the sparse sample positions.
+    for (int i=0;i<frameCount;i+=4)
+        pal.frames.replace(i*frameSize,frameSize,other.frames,i*frameSize,frameSize);
+    for (auto v:{&film,&pal}) {
+        int count=denseCount(v->milliseconds);
+        v->dense.clear();
+        for (int i=0;i<count;i++) {
+            int scene=i*160/count;
+            v->dense.append(16,wchar_t(256+scene));
+            v->dense.append(32,wchar_t(384));
+        }
+    }
+    auto compare=[&](Visual v,bool reverse=false,Settings settings=defaults()) {
+        return visualPairs(reverse?std::vector<Copy>{b,a}:std::vector<Copy>{a,b},
+                           {{a.digest,film},{b.digest,v}},settings);
+    };
+    auto pair=compare(pal).at(0);
+    CHECK(pair.band==L"Possible duplicate" && pair.score<=94 && !pair.confirmed);
+    CHECK(pair.evidence.find(L"23.976 vs 25.000")!=Text::npos);
+    CHECK(compare(pal,true).at(0).score==pair.score);
+    CHECK(recommendation(pair).find(L"Consider")==Text::npos);
+    auto strict=defaults();strict.values[L"possible"]=L"95";
+    CHECK(compare(pal,false,strict).empty());
+    auto wrong=pal;wrong.fpsMilli=0; CHECK(compare(wrong).empty());
+    wrong.fpsMilli=24000; CHECK(compare(wrong).empty());
+    wrong=pal;wrong.milliseconds+=5000;CHECK(compare(wrong).empty());
+    wrong=pal;wrong.dense.clear();CHECK(compare(wrong).empty());
+    wrong=pal;wrong.dense.replace(100*denseSize,20*denseSize,20*denseSize,wchar_t(500));
+    CHECK(compare(wrong).empty());
+    wrong=pal;wrong.frames=other.frames;CHECK(compare(wrong).empty());
+    wrong=pal;std::swap_ranges(wrong.frames.begin()+5*frameSize,wrong.frames.begin()+6*frameSize,
+                               wrong.frames.begin()+21*frameSize);
+    CHECK(compare(wrong).empty());
+    b.path=L"Colorized - Documentary.mkv";
+    CHECK(compare(pal).at(0).blocked);
 }
 void visual(const fs::path& root,bool external) {
     auto dir=root/L"clips";
@@ -129,9 +180,13 @@ void visual(const fs::path& root,bool external) {
         Analysis failed;
         db.analyze(s,failed,true,[](const Copy&,const Settings&,const Canceled&){return Visual{};});
         CHECK(failed.failed==3 && db.comparisons().empty() && db.comparisons(true).empty());
+        auto held=db.nextTitle(0,false,L"Playback issues");
+        CHECK(held && !db.title(held,s).playbackIssue.empty());
+        CHECK(db.playable(db.title(held,s)).conflict);
         Analysis retry;
         db.analyze(s,retry,false,sample);
         CHECK(calls==9 && db.comparisons(true).size()==1);
+        CHECK(!db.nextTitle(0,false,L"Playback issues"));
     }
     if (!external) {
         auto path=fs::path(s.values.at(L"data"))/L"MOP.sqlite";
@@ -146,6 +201,22 @@ void visual(const fs::path& root,bool external) {
         CHECK(calls==12 && pair.choice==L"Distinct");
         auto q=pair.a.quality;
         CHECK(q.audioCodec==L"aac" && q.bitrate==192000 && q.full==2 && q.signs==1);
+        Analysis transient;
+        db.analyze(s,transient,true,[&](const Copy& c,const Settings& cfg,const Canceled& stop) {
+            auto v=sample(c,cfg,stop);
+            if (calls%2==1) v.dense.clear();
+            return v;
+        });
+        CHECK(transient.retried==3 && !transient.incomplete && calls==18);
+        Analysis broken;
+        db.analyze(s,broken,true,[&](const Copy& c,const Settings& cfg,const Canceled& stop) {
+            auto v=sample(c,cfg,stop); v.dense.clear(); return v;
+        });
+        CHECK(db.nextTitle(0,false,L"Playback issues"));
+        CHECK(broken.incomplete==3 && calls==24 && !db.comparisons(true).at(0).confirmed);
+        Analysis recover;
+        db.analyze(s,recover,false,sample);
+        CHECK(!recover.incomplete && calls==27 && db.comparisons(true).at(0).confirmed);
     }
 }
 void corrections(const fs::path& root) {
@@ -239,7 +310,7 @@ void migrate(const fs::path& root) {
     }
     sqlite3* handle=nullptr;
     CHECK(sqlite3_open(path.u8string().c_str(),&handle)==SQLITE_OK);
-    CHECK(sqlite3_exec(handle,"DROP TABLE staging_integrity;DROP TABLE transfer_folders;DROP TABLE transfer_items;DROP TABLE transfers;DROP TABLE staging_plans;DROP TABLE season_totals;DROP TABLE quality;DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;",
+    CHECK(sqlite3_exec(handle,"DROP TABLE visual_rates;DROP TABLE episode_numbers;DROP TABLE analysis_issues;DROP TABLE staging_integrity;DROP TABLE transfer_folders;DROP TABLE transfer_items;DROP TABLE transfers;DROP TABLE staging_plans;DROP TABLE season_totals;DROP TABLE quality;DROP TABLE visual_check;DROP TABLE visual_pending;PRAGMA user_version=6;",
                        nullptr,nullptr,nullptr)==SQLITE_OK);
     CHECK(sqlite3_close(handle)==SQLITE_OK);
     Storage db(s); db.open();
@@ -391,6 +462,7 @@ int main(int argc,char** argv) try {
     CHECK(fs::create_directory(root));
     exact(root);
     scores();
+    frameRates();
     corrections(root);
     concurrent(root);
     migrate(root);

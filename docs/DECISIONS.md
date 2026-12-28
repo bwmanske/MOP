@@ -339,3 +339,21 @@ Phase 7 covers explicitly approved staging moves, transfer verification, recover
 ### Phase 7 pre-merge corrections
 
 The user approved the seven review corrections. Revoke pending approvals when entering Dry Run during background work. Check download completion and media integrity before staging. Bind the approval to the destination directory. Support fresh review of already published moves. Restart safely after a missing partial and wait for temporary locks without charging a retry. Save Live mode selections separately from simulations and execution approvals. Recheck these behaviors on synthetic fixtures before merging.
+
+## Phase 8 authorization
+
+The user approved Phase 7 and its merge into main. Phase 8 starts on `feature/phase-8`. The user authorized read-only inspection of media to select and copy a representative collection of 100–200 files into an isolated workspace. Verify each copy with SHA-256. Keep identifying evidence and expected results in the private workspace.
+
+Begin with offline Dry Run validation on those copies. The authorization does not cover changes to originals, production application scans, Plex connections, external provider calls or paid services. Phase 9 remains on hold.
+
+### Phase 8 frame-rate comparison
+
+The user approved correcting missed visual comparisons between copies played at different frame rates. A matching estimated frame count alone cannot establish duplicate content. Require visual agreement throughout the program, present speed-adjusted results for individual review and keep the existing safeguards for preferred copies and file operations.
+
+### Phase 8 review feedback
+
+Use folder evidence to distinguish TV extras from movies. A season pack's episode count does not identify an individual episode. Preserve four-digit year seasons. Look for official specials under Season 00 and ask for an aired number when a disc number is uncertain. Keep edition words in episode names. Compare ambiguous multi-episode boundaries with the official listing and obtain individual review before splitting uncertain cases.
+
+Show the video stream bitrate separately from the total file bitrate, alongside audio languages and subtitle labels. Around 1,900 kb/s for 720p is a useful review clue, never proof of vetting or a reason to replace a copy. Prefer a verified 1080p upgrade where available with equivalent content and suitable tracks. Keep uncertain pairs open.
+
+For future encoding work, use BHP-720p for cartoon shorts. A title card near 15 seconds may help identify a short. A matching external English subtitle filename can be a lead, but an English suffix alone does not establish forced coverage or synchronization. A confirmed silent work may have unlabelled audio. Keep individual exceptions and all review data private.

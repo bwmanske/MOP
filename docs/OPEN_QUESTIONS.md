@@ -15,9 +15,12 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–6 are approved and merged. Phase 7 is authorized. Phase 8 requires separate approval.
+- Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
+- Establish independently reviewed title and duplicate labels for representative acceptance testing. Keep calibration examples separate. Filename-derived expectations and technical stream counts cannot establish identification accuracy.
 - Before production staging, verify permissions, stable file identifiers, drive mappings, disconnection and recovery on separately authorized SMB fixtures. Confirm destination capacity under representative quotas.
 - Confirm server paths and library access against a separately authorized Plex test instance. Check GUID coverage, pagination, refresh behavior and metadata agents. The synthetic fixtures do not establish compatibility with every server or path mapping.
+- Validate frame-rate adjustment on independent conversions, variable frame rates, alternate cuts and unrelated programs with similar durations. A successful retest of the calibration pair does not establish production accuracy.
+- Validate the low-detail review score on a held-out sample. Check dark scenes, repetitive credits, different edits and differently timed encodes. Keep missed cases in the report even when a file is unreadable.
 - Validate visual confidence on independent labeled pairs, including close edits and color changes. Report false positives, missed positives and sample coverage.

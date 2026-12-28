@@ -58,7 +58,7 @@ bool videoName(const fs::path& p) {
     return false;
 }
 Text Evidence::numbering() const {
-    if (!tv()) return {};
+    if (season<0) return {};
     Text out=L"S"+pad(season);
     for (auto e:episodes) out+=L"e"+pad(e);
     return out;
@@ -71,14 +71,36 @@ Evidence parseTitle(const fs::path& path) {
     static const std::wregex quality(LR"([ ._\[-](?:[0-9]{3,4}p|4k|x26[45]|hevc|bluray|web[- .]?dl|hdtv|dvdrip)\b)",std::regex::icase);
     static const std::wregex token(LR"((?:^|[ ._\[-])(?:s([0-9]{1,4})[ ._-]*e|([0-9]{1,4})x)([0-9]{1,4})(?![0-9]))",std::regex::icase);
     static const std::wregex next(LR"(^[ ._-]*e([0-9]{1,4})(?![0-9]))",std::regex::icase);
-    static const std::wregex edition(LR"(\b(director['’]?s cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut|television cut)\b)",std::regex::icase);
-    // Read edition labels before removing technical suffixes or extracting TV titles.
-    for (auto& ch:name) if (ch==L'.' || ch==L'_') ch=L' ';
+    static const std::wregex edition(LR"(\b(director['’]?s cut|alternative cut|extended(?: edition| cut)?|theatrical(?: cut)?|colorized|remastered|restored|unrated|international cut|television cut)\b)",std::regex::icase);
+    // A series folder may carry a season size. Only the filename supplies episode numbers.
+    static const std::wregex audioTag(LR"(\s*[\[(]dual[ ._-]+audio[\])])",std::regex::icase);
+    static const std::wregex group(LR"(^\[[^\]]+\]\s+(.+))");
+    static const std::wregex seasonDir(LR"(^season[ ._-]*([0-9]{1,4})(?:\D.*)?$)",std::regex::icase);
+    static const std::wregex compact(LR"(^(.+?) +- +([0-9]{1,2})([0-9]{2}) +- +(.+)$)");
+    static const std::wregex disc(LR"(^(.+?)\s+S\d{1,4}(?:\s.*)?$)",std::regex::icase);
+    auto parent=path.parent_path();
+    auto dir=parent.filename().wstring();
     std::wsmatch m;
-    if (std::regex_search(name,m,edition)) {
+    name=std::regex_replace(name,audioTag,L" ");
+    if (std::regex_match(name,m,group) && std::regex_search(m[1].str(),token)) name=m[1].str();
+    for (auto& ch:name) if (ch==L'.' || ch==L'_') ch=L' ';
+    std::wsmatch episode;
+    if (std::regex_search(name,m,edition) &&
+        (!std::regex_search(name,episode,token) || m.position()<episode.position() ||
+         (m.position()>=3 && name.substr(m.position()-3,3)==L" - "))) {
         e.edition=m.str();
         name=m.prefix().str()+L" "+m.suffix().str();
-        if (std::regex_search(name,edition)) e.ambiguous=true;
+        if (std::regex_search(name,m,edition)) {
+            // Restoration describes processing. A colorized version remains
+            // a distinct edition even when both labels are present.
+            auto restoration=[](const Text& tag){return same(tag,L"restored") || same(tag,L"remastered");};
+            if ((restoration(e.edition) && same(m.str(),L"colorized")) ||
+                (restoration(m.str()) && same(e.edition,L"colorized"))) {
+                e.edition=L"Colorized";
+                name=m.prefix().str()+L" "+m.suffix().str();
+                if (std::regex_search(name,edition)) e.ambiguous=true;
+            } else e.ambiguous=true;
+        }
     }
     if (std::regex_search(name,m,quality)) name=m.prefix().str();
     if (std::regex_search(name,m,token)) {
@@ -97,14 +119,67 @@ Evidence parseTitle(const fs::path& path) {
             e.ambiguous=true;
         e.episodeTitle=clean(tail);
         if (clean(name).empty()) {
-            auto parent=path.parent_path();
+            bool generic=same(dir,L"Downloads") || same(dir,L"TV") || same(dir,L"TV Shows");
+            if (generic) e.ambiguous=true;
             static const std::wregex folder(LR"(^(season[ ._-]*[0-9]+.*|specials|s[0-9]+)$)",std::regex::icase);
             if (std::regex_match(parent.filename().wstring(),folder)) parent=parent.parent_path();
-            name=parent.filename().wstring();
+            if (!generic) name=parent.filename().wstring();
+        }
+    } else if (same(dir,L"Extras") || same(dir,L"Specials") || same(dir,L"Shorts")) {
+        // A disc's E-number is not necessarily the official special number.
+        e.season=0;
+        e.ambiguous=true;
+        e.episodeTitle=clean(name);
+        name=parent.parent_path().filename().wstring();
+        if (std::regex_match(name,m,disc)) {
+            auto series=m[1].str();
+            auto ancestor=parent.parent_path().parent_path().filename().wstring();
+            Text year;
+            name=same(titleYear(ancestor,year),series)?ancestor:series;
+        }
+    } else if (std::regex_match(dir,m,seasonDir)) {
+        e.season=std::stoi(m[1]);
+        if (std::regex_match(name,m,compact) && std::stoi(m[2])==e.season && std::stoi(m[3])>0) {
+            e.episodes.push_back(std::stoi(m[3]));
+            e.episodeTitle=clean(m[4]);
+            name=m[1].str();
+        } else {
+            e.ambiguous=true;
+            e.episodeTitle=clean(name);
+            name=parent.parent_path().filename().wstring();
+        }
+    } else {
+        // Do not let a year in an unnumbered TV filename establish a movie match.
+        for (auto p=parent;!p.empty() && p!=p.root_path();p=p.parent_path()) {
+            auto folder=p.filename().wstring();
+            if (same(folder,L"Movies") || same(folder,L"Movie")) break;
+            if (same(folder,L"TV") || same(folder,L"TV Shows") || same(folder,L"Television")) {
+                e.seriesHint=e.ambiguous=true;
+                auto separator=name.find(L" - ");
+                if (separator!=Text::npos && same(name.substr(0,separator),dir.substr(0,dir.find(L" - ")))) {
+                    e.episodeTitle=clean(name.substr(separator+3));
+                    name.resize(separator);
+                }
+                break;
+            }
         }
     }
     e.title=titleYear(name,e.year);
+    if (e.title.size()>5 && same(e.title.substr(e.title.size()-5),L", The"))
+        e.title=L"The "+e.title.substr(0,e.title.size()-5);
     return e;
+}
+bool applyNumbering(Evidence& e,const Text& input) {
+    // Accept only a season with explicit, increasing aired episode numbers.
+    static const std::wregex pattern(LR"(^S\d{1,4}E\d{1,4}(-?E\d{1,4})*$)",std::regex::icase);
+    if (!e.tv() || input.size()>126 || !std::regex_match(input,pattern)) return false;
+    auto parsed=parseTitle(L"Series "+input+L".mkv");
+    if (parsed.ambiguous || parsed.episodes.empty()) return false;
+    e.season=parsed.season;
+    e.episodes=parsed.episodes;
+    e.episodeTitle.clear();
+    e.ambiguous=false;
+    return true;
 }
 Lookup requestFor(const Evidence& e,const Text& search) {
     Lookup r{e,e.title,e.year,{}};
@@ -117,7 +192,10 @@ Lookup requestFor(const Evidence& e,const Text& search) {
         if (marker && same(search.substr(0,marker),L"tvdb") && !r.evidence.tv()) {
             r.evidence.season=0;
             r.evidence.ambiguous=true;
-        } else if (marker && same(search.substr(0,marker),L"tmdb")) r.evidence.season=-1;
+        } else if (marker && same(search.substr(0,marker),L"tmdb")) {
+            r.evidence.season=-1;
+            r.evidence.seriesHint=false;
+        }
         if (r.id.empty() || r.id.size()>12 || r.id.find_first_not_of(L"0123456789")!=Text::npos || r.id.front()==L'0')
             throw std::invalid_argument("Invalid provider ID");
     } else if (!search.empty()) {

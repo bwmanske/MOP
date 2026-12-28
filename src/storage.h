@@ -88,6 +88,7 @@ public:
                  const Canceled& stop={});
     int identifySelected(const Settings&,const Provider&,const std::vector<TitleSelection>&,
                          const Canceled& stop={});
+    void correctNumbering(const TitleReview&,const Text&);
     void decide(const TitleReview&,Choice,int index=-1);
     std::vector<TitleReview> seriesMatches(const TitleReview&) const;
     void applySeries(const TitleReview&,const std::vector<TitleReview>&);

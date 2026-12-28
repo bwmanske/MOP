@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 7 implementation
+## Current phase: Phase 8 validation
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,7 +9,7 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1–6 are approved and merged. Phase 7 is authorized on `feature/phase-7`. Use isolated synthetic fixtures only. Production access remains prohibited. Do not start Phase 8 without explicit user authorization.
+Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval. Work on `feature/phase-8`.
 
 Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred. Plex replacements and source cleanup are out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
@@ -23,7 +23,7 @@ Windows native desktop, C++17, CMake, GDI+ style native GUI, SQLite, portable si
 
 ## Safety and data handling
 
-- Do not access actual media shares or scan the user's library. Use a separate workspace for isolated synthetic tests when authorized. Keep configured production paths intact. Future production access requires successful testing and explicit authorization.
+- The user authorized read-only access to select and copy 100–200 representative media files to a separate private workspace for Phase 8. Limit that permission to preparing and verifying the collection. Run application tests against the copies in Dry Run. Keep production settings, originals and services untouched. A production inventory scan or live service test requires separate authorization. Keep filenames, paths, hashes, settings, logs, databases, reports and all media outside the public repository.
 - Do not change production Plex, source, staging or quarantine paths without explicit authorization and the application's approval requirements.
 - Dry Run must allow persistent SQLite writes, identification caches and review decisions while prohibiting modifications to media files/directories, including copying, moving, renaming, deletion, quarantine moves and output encodes. Keep simulated/planned actions distinct from completed actions.
 - Require manual confirmation for directory renames and human review for consequential decisions. Use conservative duplicate detection. Do not automatically remove media based on an uncertain match or LLM suggestion.

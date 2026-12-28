@@ -28,6 +28,34 @@ void parsing() {
     CHECK(parseTitle(L"Show.S2021E105.mkv").numbering()==L"S2021e105");
     CHECK(parseTitle(L"Show.1x03.mkv").numbering()==L"S01e03");
     CHECK(parseTitle(L"Show.S01e01-e01.mkv").ambiguous);
+    auto special=parseTitle(L"Archive (2008)/Archive S05 (DVD)/Extras/E17 - Production Notes.avi");
+    CHECK(special.title==L"Archive" && special.year==L"2008" && special.season==0);
+    CHECK(special.episodes.empty() && special.ambiguous);
+    auto packed=parseTitle(L"TV/Season 2/Harbor - 203 - Incoming.avi");
+    CHECK(packed.title==L"Harbor" && packed.numbering()==L"S02e03" && packed.episodeTitle==L"Incoming");
+    CHECK(parseTitle(L"TV/Season 3/Harbor - 203 - Incoming.avi").ambiguous);
+    CHECK(!parseTitle(L"Movies/Harbor - 203 - Incoming.avi").tv());
+    CHECK(parseTitle(L"TV/Harbor (2010)/Specials/S00e12-S7 Lantern and Seaside Beacon.mkv").episodeTitle==
+          L"S7 Lantern and Seaside Beacon");
+    CHECK(parseTitle(L"Harbor (2010) Alternative Cut.mp4").edition==L"Alternative Cut");
+    CHECK(parseTitle(L"[Group] Harbor - S02E05 [1080p].mkv").title==L"Harbor");
+    CHECK(parseTitle(L"Harbor S02E24/Harbor S02E07.mp4").numbering()==L"S02e07");
+    CHECK(parseTitle(L"Archive, The.S04E21-E22.mp4").title==L"The Archive");
+    CHECK(parseTitle(L"TV/Movies/Harbor (2010).mp4").tv()==false);
+    TitleReview shortFilm; shortFilm.evidence=parseTitle(L"TV/Cartoons/Collection (2010).mp4");
+    CHECK(shortFilm.evidence.tv() && shortFilm.evidence.ambiguous && shortFilm.evidence.numbering().empty());
+    CHECK(!requestFor(shortFilm.evidence,L"tmdb#22").evidence.tv());
+    Candidate falseMovie;falseMovie.title=L"Collection";falseMovie.year=L"2010";falseMovie.provider=L"TMDB";
+    shortFilm.items={falseMovie}; assess(shortFilm,defaults());
+    CHECK(shortFilm.status==L"Review required");
+    CHECK(applyNumbering(special,L"S00E09") && special.numbering()==L"S00e09" && !special.ambiguous);
+    CHECK(!applyNumbering(special,L"S06E14E13") && !applyNumbering(special,L"S06E13 trailing"));
+    CHECK(!applyNumbering(movie,L"S01E04"));
+    CHECK(parseTitle(L"Meridian (dual audio) (1981).mp4").title==L"Meridian");
+    auto color=parseTitle(L"Meridian (1920)-Restored Colorized.mkv");
+    CHECK(color.edition==L"Colorized" && !color.ambiguous);
+    auto intro=parseTitle(L"TV/Harbor - Volume One/Harbor - Volume One - Introduction.avi");
+    CHECK(intro.title==L"Harbor" && intro.ambiguous && intro.episodes.empty());
     CHECK(!videoName(L"track.srt"));
     CHECK(requestFor(movie,L"#42").id==L"42");
     CHECK(requestFor(movie,L"tvdb#56").evidence.tv());
@@ -70,6 +98,8 @@ void providers() {
         CHECK(headers.find(L"Bearer fixture")!=Text::npos && body.empty());
         if (path.find(L"/v4/search")==0)
             return {200,LR"({"data":[{"tvdb_id":"88","name":"Pont","translations":{"eng":"Bridge"},"year":"2015"}]})"};
+        if (path==L"/v4/series/88/episodes/official?page=0&season=0")
+            return {200,LR"({"data":{"episodes":[{"seasonNumber":0,"number":9,"name":"Making Of"}]}})"};
         if (path.find(L"/v4/series/88/episodes/official?page=0&season=0&episodeNumber=")==0) {
             if (path.back()==L'1')
                 return {200,LR"({"data":{"episodes":[{"seasonNumber":0,"number":1,"name":"First","aired":"2016"}]}})"};
@@ -82,6 +112,9 @@ void providers() {
     auto tv=provider(requestFor(parseTitle(L"Pont.S00e01e02.mkv")));
     CHECK(tv.error.empty() && tv.items.size()==1 && tv.items[0].complete);
     CHECK(tv.items[0].title==L"Bridge" && tv.items[0].episodes.find(L"Next")!=Text::npos && calls==5);
+    auto extras=provider(requestFor(parseTitle(L"Pont/Extras/E02 - Making Of.avi")));
+    CHECK(extras.error.empty() && !extras.items.at(0).complete);
+    CHECK(extras.items.at(0).episodes.find(L"S00E9 Making Of")!=Text::npos);
     auto lookup=metadataProvider([](Text host,Text path,Text,Text)->Response {
         if (path==L"/v4/login") return {200,LR"({"data":{"token":"fixture"}})"};
         if (path==L"/v4/series/77") return {200,LR"({"data":{"id":77,"name":"Pont","firstAired":"2015-06-01"}})"};
@@ -140,6 +173,23 @@ void seriesReview() {
         CHECK(db.decisions().size()==2 && db.nextTitle(0,true,L"Review required"));
         CHECK(db.title(matches.front().file,s).verified==L"Series");
         CHECK(db.identify(s,[](const Lookup&){return Matches{};})==0);
+        db.correctNumbering(source,L"S06E13");
+        auto fixed=db.title(first,s);
+        CHECK(fixed.verified==source.verified && fixed.evidenceChanged && fixed.items.empty());
+        CHECK(fixed.evidence.numbering()==L"S06e13");
+        bool stale=false;
+        try { db.correctNumbering(source,L"S06E14"); } catch (const StorageError&) { stale=true; }
+        CHECK(stale);
+        ScanControl again;db.scan(s,ScanMode::Incremental,-1,again);
+        CHECK(db.title(first,s).evidence.numbering()==L"S06e13");
+        CHECK(db.identify(s,[](const Lookup& q){
+            CHECK(q.evidence.numbering()==L"S06e13");
+            Candidate tv;tv.provider=L"TheTVDB";tv.id=L"77";tv.title=L"Series";tv.year=L"2022";
+            tv.complete=true;tv.episodes=L"E13 Winter (2022)";
+            return Matches{{tv},{}};
+        },first)==1);
+        db.decide(db.title(first,s),Choice::Confirm,0);
+        CHECK(!db.title(first,s).evidenceChanged && db.playable(db.title(first,s)).numberingOverride==L"S06e13");
     }
     CHECK(dir.parent_path()==fs::current_path() && dir.filename().wstring().find(L"series-")==0);
     fs::remove_all(dir);

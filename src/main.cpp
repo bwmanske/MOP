@@ -650,7 +650,7 @@ struct Window {
     std::vector<unsigned char> pixels;
     const wchar_t* titleFilter() const {
         static const wchar_t* filters[]={L"",L"Pending",L"Unidentified",L"Review required",
-            L"Recommended",L"Candidates",L"Deferred",L"User Verified",L"Accepted"};
+            L"Recommended",L"Candidates",L"Deferred",L"User Verified",L"Accepted",L"Playback issues"};
         return filters[filterIndex];
     }
     void resetTitle(long long id) {
@@ -780,7 +780,9 @@ struct Window {
                     db->analyze(s,*progress,id==Reanalyze);
                     return Text(progress->pause?L"Paused. ":L"Analysis finished. ")+
                         std::to_wstring(progress->done.load())+L" checked · "+
-                        std::to_wstring(progress->failed.load())+L" skipped or unreadable";
+                        std::to_wstring(progress->failed.load())+L" skipped or unreadable · "+
+                        std::to_wstring(progress->retried.load())+L" timelines retried · "+
+                        std::to_wstring(progress->incomplete.load())+L" incomplete";
                 });
                 analyzing=progress; analysisStarted=GetTickCount64();
                 running=id;
@@ -840,14 +842,17 @@ struct Window {
             read(TitlePath,reviewed.path,left,146,width);
             auto description=reviewed.status+L"   ·   "+(reviewed.verified.empty()?e.title:reviewed.verified)+
                 L"   "+e.year+L"   "+e.numbering()+L"   "+e.edition;
+            if (e.tv() && e.episodes.empty()) description+=L"   ·   Confirm series and aired numbering";
+            if (e.episodes.size()>1) description+=L"   ·   Check episode count and review before splitting";
             if (!reviewed.verified.empty()) description+=L"   "+reviewed.provider+L" #"+reviewed.providerId;
             if (reviewed.inherited) description=L"Exact copy   ·   "+description;
             if (reviewed.evidenceChanged) description=L"Review required   ·   Evidence changed   ·   "+description;
+            if (!reviewed.playbackIssue.empty()) description=reviewed.playbackIssue+L"   ·   "+description;
             read(TitleStatus,description,left,184,width);
             label(left,218,width,e.tv()?L"TheTVDB   /   Search series and optional year, or enter #series ID":
                                           L"TMDB   /   Search movie and optional year, or enter #movie ID",Bold);
             auto field=child(SearchTitle,searchTitle,left,247,width-278,32,true);
-            SendMessageW(field,EM_SETCUEBANNER,TRUE,LPARAM(L"Leave blank to refresh the parsed title"));
+            SendMessageW(field,EM_SETCUEBANNER,TRUE,LPARAM(e.tv()?L"Search series or type =S06E13 to correct numbering":L"Leave blank to refresh the parsed title"));
             child(LookupTitle,L"Search",w-296,246,106,34);
             child(ShowRejected,rejectedView?L"Suggestions":L"Rejected",w-180,246,150,34);
             box(left,294,width,248);
@@ -905,7 +910,7 @@ struct Window {
                 if (!selectedVideos.erase(reviewed.file)) selectedVideos.emplace(reviewed.file,TitleSelection(reviewed));
             }
             else if (id==ClearGroup) selectedVideos.clear();
-            else if (id==FilterTitle) { filterIndex=(filterIndex+1)%9; resetTitle(0); }
+            else if (id==FilterTitle) { filterIndex=(filterIndex+1)%10; resetTitle(0); }
             else if (id==PrevTitle || id==NextTitle) {
                 auto next=storage->nextTitle(reviewed.file,id==PrevTitle,titleFilter());
                 resetTitle(next?next:storage->nextTitle(0,id==PrevTitle,titleFilter()));
@@ -916,6 +921,18 @@ struct Window {
                     matchIndex=(matchIndex+(id==PrevMatch?n-1:1))%n;
                     if (reviewed.items[matchIndex].rejected==rejectedView) break;
                 }
+            } else if (id==LookupTitle && reviewed.evidence.tv() && searchTitle.rfind(L"=",0)==0) {
+                if (analyzing) { warn(L"Pause analysis before correcting episode numbers."); return; }
+                auto next=reviewed.evidence;
+                if (!applyNumbering(next,searchTitle.substr(1))) {
+                    warn(L"Use =S06E13 or =S04E05E06 for aired episode numbers."); return;
+                }
+                if (!ask(L"Save "+next.numbering()+L" for "+reviewed.evidence.filename+
+                         L"? This resets lookup results. The file stays unchanged.")) return;
+                storage->correctNumbering(reviewed,searchTitle.substr(1));
+                resetTitle(reviewed.file);
+                report={}; coverageRows.clear(); selectedPlans.clear(); selectedVideos.clear();
+                notice=L"Numbering saved. Search again to confirm the series.";
             } else if (id==Identify || id==LookupTitle || id==TestMovie || id==TestTv || id==Poster || id==RefreshGroup) {
                 if (analyzing) { warn(L"Pause analysis before starting a provider request."); return; }
                 if (fs::path(saved.values.at(L"data"))/L"MOP.sqlite"!=storage->database() ||

@@ -7,8 +7,8 @@ struct Evidence {
     Text filename,title,year,edition,episodeTitle;
     int season=-1;
     std::vector<int> episodes;
-    bool ambiguous=false;
-    bool tv() const { return season>=0; }
+    bool ambiguous=false, seriesHint=false;
+    bool tv() const { return season>=0 || seriesHint; }
     Text numbering() const;
 };
 struct Candidate {
@@ -31,7 +31,7 @@ struct Matches {
 };
 struct TitleReview {
     long long file=0,revision=0;
-    Text path,key,digest,status,reason,verified,provider,providerId;
+    Text path,key,digest,status,reason,verified,provider,providerId,playbackIssue;
     bool evidenceChanged=false,inherited=false;
     Evidence evidence;
     std::vector<Candidate> items;
@@ -48,6 +48,7 @@ struct TitleSelection {
 enum class Choice { Confirm, Reject, Defer, Reconsider };
 bool videoName(const fs::path&);
 Evidence parseTitle(const fs::path&);
+bool applyNumbering(Evidence&,const Text&);
 Lookup requestFor(const Evidence&,const Text& search={});
 void assess(TitleReview&,const Settings&);
 using Provider=std::function<Matches(const Lookup&)>;

@@ -14,7 +14,21 @@ void scoring() {
         "stream|codec_name=ac3|codec_type=audio|channels=6|bit_rate=640000|tag:language=eng|tag:title=Commentary\n"
         "stream|codec_name=subrip|codec_type=subtitle|disposition:forced=1|tag:language=eng\n"
         "format|duration=35.500\n";
+    auto rate=[](std::string value) {
+        return streamDetails("stream|codec_type=video|width=720|height=480|avg_frame_rate="+
+            value+"|codec_name=h264\nformat|duration=200\n",400000).fpsMilli;
+    };
+    CHECK(rate("24000/1001")==23976 && rate("25/1")==25000);
+    CHECK(rate("2000000000/80000000")==25000);
+    CHECK(!rate("N/A") && !rate("1/0") && !rate("0/0") && !rate("24/1/1") && !rate("25"));
+    auto labels=streamDetails("stream|codec_type=video|codec_name=h264|tag:BPS=1900000\n"
+        "stream|codec_type=audio|codec_name=aac|channels=2|tag:language=eng|tag:title=Main\n"
+        "stream|codec_type=subtitle|codec_name=ass|tag:language=eng|tag:title=English [CC]\n"
+        "format|duration=42\n",12000000);
+    CHECK(labels.tracks.find(L"video 1900 kb/s")!=Text::npos && labels.tracks.find(L"total ")!=Text::npos);
+    CHECK(labels.tracks.find(L"English [CC]")!=Text::npos && labels.tracks.find(L"Main")!=Text::npos);
     auto info=streamDetails(tracks,3000000);
+    CHECK(info.tracks.find(L"video bitrate unknown")!=Text::npos);
     CHECK(info.audio && info.duration==35500 && info.quality.audio==200 && info.quality.bitrate==192000 && info.quality.forced==1);
     auto normal=tracks.substr(0,tracks.find("Commentary"))+"Main"+tracks.substr(tracks.find("Commentary")+10);
     CHECK(streamDetails(normal,3000000).quality.audio==300);

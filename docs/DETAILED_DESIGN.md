@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–6 are approved and merged. Phase 7 is authorized. Phase 8 and production access remain on hold.
+**Phase**  Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -144,7 +144,7 @@ The local libVLC 3.0.24 evaluation used two silent synthetic clips. Both reporte
 
 **Viewer.** Check the selected inventory revision and physical file before opening. Decode to memory through pipes using local file input and a read lock. A native owned window presents one or two previews. A common clock displays one-second batches at 24 fps, with a second batch prepared in the background. Preview frames are letterboxed at 480 × 270. Use the video stream duration when available and account for the Matroska time origin when falling back to its end timestamp. Query FFprobe in the source time base and show the frame covering the requested time. Step to the adjacent presentation timestamp. Opening another selection retires the previous viewer and its callback. Hide stale frames and suspend preferences while seeking or after a decode failure. Repositioning cancels obsolete work. The offset is B minus A. Clamp linked positions to the shared range. Independent seeking selects the active pane. Relinking retains the current difference. Use the first audio stream of the selected file, or mute. An unavailable audio output leaves the picture usable. The separate Open player action honors the configured executable or Windows association. Show in folder asks Explorer to select the file.
 
-**Evidence.** Schema 9 adds audio codec, bitrate and counts of full dialogue and signs or songs tracks to the versioned quality evidence. Retain reviewed decisions during migration. Ignore older quality results and refresh them with algorithm 4 on the next analysis. Sample five centered native-resolution 128 × 96 crops at 15%, 32%, 50%, 68% and 85%. Reject low-contrast frames. Estimate detail from edge strength, noise from residuals in flat areas and blocking from excess changes across eight-pixel boundaries. The displayed values are relative indicators. Compare at least three usable samples per copy. A softer higher-resolution picture can indicate an upscale. Resolution and file size alone give no advantage.
+**Evidence.** Schema 9 adds audio codec, bitrate and counts of full dialogue and signs or songs tracks to the versioned quality evidence. Retain reviewed decisions during migration. Ignore older quality results and refresh them with algorithm 5 on the next analysis. Sample five centered native-resolution 128 × 96 crops at 15%, 32%, 50%, 68% and 85%. Reject low-contrast frames. Estimate detail from edge strength, noise from residuals in flat areas and blocking from excess changes across eight-pixel boundaries. The displayed values are relative indicators. Compare at least three usable samples per copy. A softer higher-resolution picture can indicate an upscale. Resolution and file size alone give no advantage.
 
 **Advice.** Require confirmed comparable footage. Hold conflicts, missing or ambiguous tracks, competing picture and sound advantages, and potential loss of English or forced subtitles for review. For labelled normal English tracks prefer six channels, then stereo, then other layouts. Compare bitrate only when both rates are known for comparable tracks of the same codec. Ignore marked commentary, effects-only and descriptive audio. Check explicitly labelled English full dialogue and signs or songs coverage separately from total and forced counts. Better sound can favor a copy when pictures are comparable. These heuristics cannot verify language, semantic subtitle coverage or source mastering. Keep non-English and exception cases for individual review. Revalidate the displayed evidence before saving a preference. No choice replaces media.
 
@@ -304,6 +304,22 @@ See the README for Phase 1 and Phase 2 checks. Full media acceptance testing rem
 | Capacity | Simulate a large inventory. Record first-pass and incremental LAN throughput, UI response, storage consumption and network use. Set the minimum LAN speed after measurement. |
 
 The formal report should identify test data, versions, settings, expected and observed results, failures, corrective actions and retest evidence. Document and resolve every failed acceptance test before production deployment. Require explicit authorization for production access after successful testing. All destructive-operation safeguards must pass before production changes.
+
+### Phase 8 initial validation
+
+Keep source copies and Plex fixtures separate. Preserve original filenames, extensions and relevant parent directories. Skip links, active downloads and inaccessible or changing inputs. Verify a complete SHA-256 match before publishing each copy. Retain source and destination mapping, size, digest, observed tracks, sample categories and review status privately. Avoid importing production settings or credentials.
+
+Use an isolated database for offline full and incremental scans. Compare inventory counts and hashes to the private manifest. Check for unexpected changes to the copied media during Dry Run. Treat path-based labels as provisional until independently verified. Record unusual naming, multiple episodes, edition distinctions and suspected duplicate pairs for review.
+
+Schema 13 adds playback review holds by digest and manual aired numbering by file identity. Invalidate older visual evidence on reanalysis. Retry an incomplete timeline once, then flag any remaining failure for playback review. Exclude held copies from preferred-copy selection and staging. Require complete new sampling to clear a hold. Refresh holds before scoring the current batch.
+
+For aligned videos of similar duration with varied matches across all four quarters, discount low-detail positions in a secondary review score. Keep the minimum of 16 matches and eight distinct patterns. Cap the secondary score at 94. It cannot provide the timeline proof required for high confidence or a quality ranking. Keep the original comparison path when the speed adjustment below does not apply.
+
+Schema 14 stores average video frame rate in thousandths of a frame per second alongside each cached visual sample. Reanalyze entries missing the new rate record. Unknown or invalid rates disable speed adjustment.
+
+For videos at least one minute long, consider speed changes when runtimes differ by 1–10% and the duration × frame-rate products agree within 0.1%. Require at least 16 aligned retrieval samples with eight distinct patterns per copy and evidence in every quarter. Compare the independent timelines at corresponding fractions of runtime, allowing at most one neighbouring sample. Require varied scenes, at least 75% agreement per quarter and 85% overall, and reject a run of more than six misses. Cap this evidence at 94 and apply the configured thresholds. A speed-adjusted match cannot certify continuity or recommend a preferred copy. Show both rates and the runtime difference for manual review.
+
+Check migration, retries, identification, decision persistence and review controls on isolated data. Keep results from user-labelled calibration examples distinct from independent acceptance evidence.
 
 ### Items to validate before relying on the design
 

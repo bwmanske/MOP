@@ -190,6 +190,21 @@ For duplicates, unplayable media and items already in Plex, use a different revi
 3. **Delete permanently** shows the file count and total recoverable space for explicit confirmation. Cancel leaves the selected items intact.
 4. After confirmed removal, MOP removes the quarantine record. A separate activity entry remains until the 30-day log purge. The purge never removes media.
 
+## Phase 8 isolated validation
+
+1. Use the private sample workspace. Keep source copies separate from the Plex fixture and start with empty processing destinations. Preserve the originals.
+2. Verify the copies against the private SHA-256 manifest. Keep settings, the database and reports outside media folders and outside the repository.
+3. Confirm **Dry Run**. Scan only the copied folders. Compare full and incremental results, check for unexpected changes and investigate any missing or excluded files.
+4. Compare technical observations and filename evidence with independently reviewed labels before measuring accuracy. Flag ambiguous pairs and title matches for human review.
+5. Keep live Plex and metadata lookups, production scanning and processing disabled until separately authorized.
+
+### Reviewing uncertain files
+
+- In **Review**, cycle the filter to **Playback issues** for files that failed sampling or have incomplete timelines. Check playback and the tool settings, then use **Analyze / resume** to retry. The warning does not establish that a file is corrupt.
+- For a TV file with incorrect numbering, enter `=S06E13` for a single episode or `=S04E05E06` for two in the search box. Choose **Search**, verify the file and confirm the correction. Then search again for the series. This changes the database only. Existing verified titles require reconfirmation after a numbering change.
+- For a speed-adjusted comparison, check both frame rates and the runtime difference. Compare corresponding scenes at the same fraction of each runtime and inspect the opening and closing credits for cuts before deciding.
+- Compare video bitrate, overall bitrate, audio language and subtitle labels before selecting a preferred copy. Use playback to check differences in edits, picture quality and subtitle coverage. Leave uncertain pairs undecided.
+
 ## Review checklist
 
 The initial review is complete. Retain these questions for future usability checks. Previously approved safety rules still apply.
@@ -204,4 +219,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–6 are approved and merged. Phase 7 is authorized. Phase 8 requires separate approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.

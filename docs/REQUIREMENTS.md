@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–6 approved and merged. Phase 7 authorized. Phase 8 and production access remain on hold.
+Status: Phases 1–7 are approved and merged. Phase 8 is authorized for isolated validation with copied media. Phase 9 requires separate explicit approval.
 
 Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations. Phase 6 covers movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
@@ -562,4 +562,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5 and 6 were approved and merged. Phase 7 is authorized. Wait for explicit authorization before Phase 8.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 starts with isolated copies. The read-only media authorization covers preparing and verifying the test collection. Wait for explicit authorization before Phase 9.

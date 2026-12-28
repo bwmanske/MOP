@@ -239,7 +239,23 @@ void installFolders(Db& db) {
         UPDATE metadata SET revision=revision+1 WHERE id=1;
     )sql");
 }
-void initialize(Db& db,int version=12) {
+void installAnalysisIssues(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE episode_numbers(identity TEXT PRIMARY KEY,numbering TEXT NOT NULL);
+        CREATE TABLE analysis_issues(digest TEXT PRIMARY KEY,reason TEXT NOT NULL);
+        PRAGMA user_version=13;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void installFrameRates(Db& db) {
+    db.exec(R"sql(
+        CREATE TABLE visual_rates(digest TEXT PRIMARY KEY REFERENCES visual_cache(digest) ON DELETE CASCADE,
+            fps_milli INTEGER NOT NULL);
+        PRAGMA user_version=14;
+        UPDATE metadata SET revision=revision+1 WHERE id=1;
+    )sql");
+}
+void initialize(Db& db,int version=14) {
     Transaction tx(db);
     db.exec(R"sql(
         PRAGMA application_id=1297043506;
@@ -281,6 +297,8 @@ void initialize(Db& db,int version=12) {
     if (version>=10) installPlans(db);
     if (version>=11) installTransfers(db);
     if (version>=12) installFolders(db);
+    if (version>=13) installAnalysisIssues(db);
+    if (version>=14) installFrameRates(db);
     tx.commit();
 }
 
@@ -296,7 +314,7 @@ Schema schemaOf(const Db& db) {
     }
     return result;
 }
-Schema referenceSchema(bool decisionsOnly,int version=12) {
+Schema referenceSchema(bool decisionsOnly,int version=14) {
     Db memory(L":memory:",true);
     if (decisionsOnly) memory.exec(decisionsTable);
     else initialize(memory,version);
@@ -313,15 +331,17 @@ void check(const Db& db,bool decisionsOnly=false) {
     static const auto sixth=referenceSchema(false,6);
     static const auto seventh=referenceSchema(false,7);
     static const auto eighth=referenceSchema(false,8);
+    static const auto thirteenth=referenceSchema(false,13);
+    static const auto twelfth=referenceSchema(false,12);
     static const auto eleventh=referenceSchema(false,11);
     static const auto tenth=referenceSchema(false,10);
     static const auto ninth=referenceSchema(false,9);
     auto version=scalar(db,"PRAGMA user_version");
     ensure(schemaOf(db)==(decisionsOnly?choices:version==L"1"?legacy:version==L"2"?second:
-                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:full),
+                         version==L"3"?third:version==L"4"?fourth:version==L"5"?fifth:version==L"6"?sixth:version==L"7"?seventh:version==L"8"?eighth:version==L"9"?ninth:version==L"10"?tenth:version==L"11"?eleventh:version==L"12"?twelfth:version==L"13"?thirteenth:full),
            L"Unexpected database structure. Check tables, indexes and change tracking.");
     ensure(scalar(db,"PRAGMA integrity_check")==L"ok" &&
-           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12"))) &&
+           (version==L"1" || (!decisionsOnly && (version==L"2" || version==L"3" || version==L"4" || version==L"5" || version==L"6" || version==L"7" || version==L"8" || version==L"9" || version==L"10" || version==L"11" || version==L"12" || version==L"13" || version==L"14"))) &&
            scalar(db,"PRAGMA application_id")== (decisionsOnly?L"1297043507":L"1297043506") &&
            !Query(db,"PRAGMA foreign_key_check").row(),
            L"Invalid, damaged or unsupported MOP database. No reset was performed.");
@@ -462,7 +482,7 @@ struct Storage::State : Db {
         check(*this);
         ensure(sqlite3_db_readonly(db,"main")==0,L"Database is read-only. Choose a writable local Data Folder.");
         auto version=scalar(*this,"PRAGMA user_version");
-        if (version!=L"12") {
+        if (version!=L"14") {
             Transaction tx(*this);
             if (version==L"1") installScanSchema(*this);
             if (version==L"1" || version==L"2") installTracking(*this);
@@ -474,7 +494,9 @@ struct Storage::State : Db {
             if (std::stoi(version)<9) installTrackEvidence(*this);
             if (std::stoi(version)<10) installPlans(*this);
             if (std::stoi(version)<11) installTransfers(*this);
-            installFolders(*this);
+            if (std::stoi(version)<12) installFolders(*this);
+            if (std::stoi(version)<13) installAnalysisIssues(*this);
+            installFrameRates(*this);
             if (version==L"6") upgradePairKeys(*this);
             check(*this);
             tx.commit();
@@ -1422,7 +1444,9 @@ void checkCoverageStop(const Canceled& stop) {
 std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false,Id selected=0,const Canceled& stop={}) {
     auto sql=std::string("SELECT f.id,v.id,v.size,r.path,f.path,r.role,v.digest,p.physical,w.identity,"
         "coalesce(d.title,''),coalesce(d.provider,''),coalesce(d.provider_id,''),ctx.conflict,"
-        "ctx.retry IS NOT NULL,w.status,coalesce(d.choice,''),v.modified,p.changed ")+eligibleTitles;
+        "ctx.retry IS NOT NULL,w.status,coalesce(d.choice,''),v.modified,p.changed,"
+        "EXISTS(SELECT 1 FROM analysis_issues WHERE digest=v.digest),"
+        "coalesce((SELECT numbering FROM episode_numbers WHERE identity=w.identity),'') ")+eligibleTitles;
     sql+=" AND v.size>0 AND length(v.digest)=64 AND p.physical<>'' AND p.single_link=1 ";
     if (exactOnly) {
         sql+=" AND v.digest IN (SELECT digest FROM revisions WHERE digest<>'' GROUP BY digest HAVING count(*)>1";
@@ -1441,7 +1465,8 @@ std::vector<Copy> copies(const Db& db,bool exactOnly,bool includeVisual=false,Id
         c.root=q.text(3); c.path=(fs::path(c.root)/q.text(4)).wstring(); c.role=q.text(5);
         c.digest=q.text(6); c.physical=q.text(7); c.key=q.text(8);
         c.verified=q.text(9); c.provider=q.text(10); c.providerId=q.text(11);
-        c.conflict=q.number(12)!=0;
+        c.conflict=q.number(12)!=0 || q.number(18)!=0;
+        c.numberingOverride=q.text(19);
         c.held=q.number(13)!=0 || q.text(14)==L"Deferred";
         c.inherited=q.text(15)==L"Exact copy";
         c.modified=q.number(16); c.changed=q.number(17);
@@ -1546,14 +1571,33 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
         if (!cache.count(c.digest)) {
             Visual v;
             {
-                Query q(worker,"SELECT runtime,technical,substr(frames,1,?2) FROM visual_cache WHERE digest=?1 "
-                               "AND algorithm=4 AND NOT EXISTS(SELECT 1 FROM visual_pending WHERE digest=?1 AND sampled=0)");
+                Query q(worker,"SELECT runtime,technical,substr(frames,1,?2),length(frames),fps_milli "
+                               "FROM visual_cache JOIN visual_rates USING(digest) WHERE digest=?1 "
+                               "AND algorithm=5 AND NOT EXISTS(SELECT 1 FROM visual_pending WHERE digest=?1 AND sampled=0)");
                 q.bind(1,c.digest); q.bind(2,frameCount*frameSize);
-                if (q.row()) v={q.number(),q.text(1),q.text(2)};
+                if (q.row() && q.number(3)==frameCount*frameSize+denseCount(q.number())*denseSize)
+                    v={q.number(),q.text(1),q.text(2),{},{},int(q.number(4))};
             }
             if (v.frames.size()!=frameCount*frameSize) {
                 v=sampler(c,settings,stop);
                 if (stop()) return;
+                auto needsTimeline=[](const Visual& clip) {
+                    return clip.milliseconds>0 && clip.frames.size()==frameCount*frameSize &&
+                        clip.dense.size()!=size_t(denseCount(clip.milliseconds)*denseSize);
+                };
+                if (needsTimeline(v)) {
+                    ++progress.retried;
+                    auto retry=sampler(c,settings,stop);
+                    if (stop()) return;
+                    if (retry.milliseconds==v.milliseconds && retry.frames==v.frames && !needsTimeline(retry))
+                        v=std::move(retry);
+                    else {
+                        ++progress.incomplete;
+                        v.dense.clear();
+                        v.technical=L"Timeline incomplete · "+v.technical;
+                    }
+                }
+                bool incompleteTimeline=needsTimeline(v);
                 Transaction tx(worker);
                 if (v.frames.size()!=frameCount*frameSize || v.milliseconds<=0) {
                     Query drop(worker,"DELETE FROM visual_cache WHERE digest=?");
@@ -1563,9 +1607,11 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
                     ++progress.failed;
                     v={};
                 } else {
-                    Query save(worker,"INSERT OR REPLACE INTO visual_cache VALUES(?,4,?,?,?)");
+                    Query save(worker,"INSERT OR REPLACE INTO visual_cache VALUES(?,5,?,?,?)");
                     save.bind(1,c.digest); save.bind(2,v.milliseconds);
                     save.bind(3,v.technical); save.bind(4,v.frames+v.dense); save.row();
+                    Query rate(worker,"INSERT OR REPLACE INTO visual_rates VALUES(?,?)");
+                    rate.bind(1,c.digest); rate.bind(2,v.fpsMilli); rate.row();
                     Query quality(worker,"INSERT OR REPLACE INTO quality VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
                     quality.bind(1,c.digest);
                     auto& x=v.quality;
@@ -1576,6 +1622,18 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
                     quality.bind(column,x.audioCodec);
                     quality.row();
                     Text{}.swap(v.dense);
+                }
+                // A failed or incomplete decode is a review hold, not a diagnosis.
+                // Clear it only on a complete sample of the same content.
+                if (!v.milliseconds || incompleteTimeline) {
+                    Query issue(worker,"INSERT OR REPLACE INTO analysis_issues VALUES(?,?)");
+                    issue.bind(1,c.digest);
+                    issue.bind(2,v.milliseconds?Text(L"Timeline incomplete. Check playback and retry."):
+                        Text(L"Sampling failed. Check playback, file access and decoding tools."));
+                    issue.row();
+                } else {
+                    Query clear(worker,"DELETE FROM analysis_issues WHERE digest=?");
+                    clear.bind(1,c.digest); clear.row();
                 }
                 Query finish(worker,"UPDATE visual_pending SET sampled=1 WHERE digest=?");
                 finish.bind(1,c.digest); finish.row();
@@ -1590,10 +1648,13 @@ void Storage::analyze(const Settings& settings,Analysis& progress,bool fresh,con
     policy.values[L"possible"]=L"0";
     policy.values[L"high"]=L"99";
     auto readDense=[&](const Text& digest) {
-        Query q(worker,"SELECT substr(frames,?2) FROM visual_cache WHERE digest=?1 AND algorithm=4");
+        Query q(worker,"SELECT substr(frames,?2) FROM visual_cache WHERE digest=?1 AND algorithm=5");
         q.bind(1,digest); q.bind(2,frameCount*frameSize+1);
         return q.row()?q.text():Text{};
     };
+    // Sampling can create or clear playback holds. Compare the current
+    // evidence so a successful retry is reflected in this same pass.
+    rows=copies(worker,false);
     auto pairs=visualPairs(rows,cache,policy,stop,readDense);
     if (stop()) return;
     Transaction tx(worker);
@@ -1641,7 +1702,7 @@ void Storage::visitComparisons(const std::function<void(const Comparison&)>& vis
         checkCoverageStop(stop);
         Query info(*state,"SELECT v.technical,q.width,q.height,q.detail,q.noise,q.blocks,q.frames,q.audio,q.english,q.forced,q.unknown,"
                           "q.bitrate,q.full_dialog,q.signs,q.audio_codec "
-                          "FROM visual_cache v JOIN quality q ON v.digest=q.digest WHERE v.digest=? AND v.algorithm=4");
+                          "FROM visual_cache v JOIN quality q ON v.digest=q.digest WHERE v.digest=? AND v.algorithm=5");
         info.bind(1,c.digest);
         if (info.row()) {
             c.technical=info.text();
@@ -1790,7 +1851,8 @@ void Storage::updateTitles(const Settings& settings) {
             LEFT JOIN title_context ctx ON ctx.file=f.id
             WHERE r.role=? AND r.path=? AND sc.status='Complete' AND f.available=1
               AND t.pass=sc.pass AND t.old_enough=1 AND length(v.digest)=64
-              AND (ctx.file IS NULL OR w.revision<>v.id OR ctx.path<>r.path||char(10)||f.path)
+              AND (ctx.file IS NULL OR w.revision<>v.id OR ctx.path<>r.path||char(10)||f.path
+                   OR substr(ctx.evidence,1,3)<>'v2:')
         )sql");
         rows.bind(1,root.role()); rows.bind(2,root.path);
         while (rows.row()) {
@@ -1806,7 +1868,7 @@ void Storage::updateTitles(const Settings& settings) {
             auto key=L"title/"+rows.text(3)+L"/"+rows.text(4);
             bool legacy=rows.text(6).empty() && !previous.empty();
             bool changed=legacy?(!rows.text(8).empty() && rows.text(8)!=requestFor(evidence).key()):
-                         !previous.empty() && rows.text(6)!=fingerprint;
+                         !previous.empty() && rows.text(6)!=fingerprint && rows.text(6)!=L"v2:"+fingerprint;
             bool revised=rows.number(7)!=rows.number(2);
             // Rebind a confirmed decision only within the same inventory
             // record on the same physical file. Replacements get a new ID.
@@ -1835,7 +1897,7 @@ void Storage::updateTitles(const Settings& settings) {
             Query context(db,"INSERT INTO title_context(file,path,evidence,conflict,policy) VALUES(?,?,?,?,?) "
                              "ON CONFLICT(file) DO UPDATE SET path=excluded.path,evidence=excluded.evidence");
             context.bind(1,rows.number()); context.bind(2,root.path+L"\n"+rows.text(1));
-            context.bind(3,fingerprint); context.bind(4,(changed || rows.number(10)) && rows.number(9));
+            context.bind(3,L"v2:"+fingerprint); context.bind(4,(changed || rows.number(10)) && rows.number(9));
             context.bind(5,legacy?Text{}:scorePolicy(settings)); context.row();
         }
     }
@@ -1846,7 +1908,8 @@ void Storage::updateTitles(const Settings& settings) {
 long long Storage::nextTitle(long long from,bool backwards,const Text& filter) const {
     ensure(ready());
     std::string sql=std::string("SELECT w.file ")+eligibleTitles;
-    if (filter==L"User Verified") sql+=" AND d.identity IS NOT NULL";
+    if (filter==L"Playback issues") sql+=" AND EXISTS(SELECT 1 FROM analysis_issues WHERE digest=v.digest)";
+    else if (filter==L"User Verified") sql+=" AND d.identity IS NOT NULL";
     else if (filter==L"Review required") sql+=" AND ((w.status=?1 AND d.identity IS NULL) OR "
         "EXISTS(SELECT 1 FROM title_context WHERE file=w.file AND conflict=1))";
     else if (filter==L"Pending") sql+=" AND (w.status='Pending' AND d.identity IS NULL OR "
@@ -1855,7 +1918,7 @@ long long Storage::nextTitle(long long from,bool backwards,const Text& filter) c
     sql+=backwards?" AND w.file<?2 ORDER BY w.file DESC LIMIT 1":
                    " AND w.file>?2 ORDER BY w.file ASC LIMIT 1";
     Query rows(*state,sql.c_str());
-    if (!filter.empty() && filter!=L"User Verified" && filter!=L"Pending") rows.bind(1,filter);
+    if (!filter.empty() && filter!=L"User Verified" && filter!=L"Pending" && filter!=L"Playback issues") rows.bind(1,filter);
     rows.bind(2,backwards && !from?INT64_MAX:from);
     return rows.row()?rows.number():0;
 }
@@ -1874,6 +1937,9 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
     row.revision=info.number(5); row.digest=info.text(6);
     row.verified=info.text(7); row.provider=info.text(8); row.providerId=info.text(9);
     row.evidenceChanged=info.number(11)!=0;
+    Query numbers(*state,"SELECT numbering FROM episode_numbers WHERE identity=?");
+    numbers.bind(1,row.key);
+    if (numbers.row() && !applyNumbering(row.evidence,numbers.text())) row.evidenceChanged=true;
     row.inherited=info.text(12)==L"Exact copy";
     if (row.evidenceChanged) row.reason=L"File evidence changed. Check the identification. "+row.reason;
     Query candidates(*state,"SELECT provider,provider_id,title,year,synopsis,poster,alias,episodes,complete "
@@ -1890,6 +1956,9 @@ TitleReview Storage::title(long long fileId,const Settings& settings) const {
         row.items.push_back(std::move(c));
     }
     assess(row,settings);
+    Query issue(*state,"SELECT reason FROM analysis_issues WHERE digest=?");
+    issue.bind(1,row.digest);
+    if (issue.row()) row.playbackIssue=issue.text();
     // Keep revision-specific history even if a later search or provider
     // refresh no longer returns the rejected record.
     auto prefix=row.key+L"/reject/"+row.digest+L"/";
@@ -2018,6 +2087,24 @@ int Storage::identifySelected(const Settings& settings,const Provider& provider,
         count+=identify(settings,provider,item.file,{},stop);
     }
     return count;
+}
+
+void Storage::correctNumbering(const TitleReview& reviewed,const Text& input) {
+    ensure(ready());
+    Transaction tx(*state);
+    auto row=title(reviewed.file,active);
+    ensure(TitleSelection(reviewed).matches(row) && row.verified==reviewed.verified &&
+           reviewed.evidence.numbering()==row.evidence.numbering(),L"This file changed. Review it again.");
+    ensure(applyNumbering(row.evidence,input),L"Enter aired numbering such as S06E13 or S04E05E06.");
+    Query save(*state,"INSERT OR REPLACE INTO episode_numbers VALUES(?,?)");
+    save.bind(1,row.key); save.bind(2,row.evidence.numbering()); save.row();
+    Query reset(*state,"UPDATE title_work SET lookup='',likely='',status='Pending',reason='' WHERE file=?");
+    reset.bind(1,row.file); reset.row();
+    Query clear(*state,"UPDATE title_context SET retry=NULL,conflict=? WHERE file=?");
+    clear.bind(1,int(!row.verified.empty())); clear.bind(2,row.file); clear.row();
+    suspendTransfers();
+    record(Outcome::Completed,L"Episode numbering",L"Aired numbers corrected. Refresh the series match.");
+    tx.commit();
 }
 
 void Storage::decide(const TitleReview& reviewed,Choice action,int index) {

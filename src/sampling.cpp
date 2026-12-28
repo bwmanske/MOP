@@ -69,6 +69,20 @@ Text value(const std::string& line,const std::string& name) {
 }
 }
 namespace {
+int frameRate(const std::string& line) {
+    constexpr char key[]="|avg_frame_rate=";
+    auto pos=line.find(key);
+    if (pos==std::string::npos) return 0;
+    pos+=sizeof(key)-1;
+    auto rate=line.substr(pos,line.find_first_of("|\r\n",pos)-pos);
+    auto slash=rate.find('/');
+    if (!slash || slash>10 || rate.size()<=slash+1 || rate.size()>slash+11 ||
+        rate.find_first_not_of("0123456789/")!=std::string::npos ||
+        rate.find('/',slash+1)!=std::string::npos) return 0;
+    auto n=std::stoll(rate.substr(0,slash)), d=std::stoll(rate.substr(slash+1));
+    if (!d || n<d || n>240*d) return 0;
+    return int((1000*n+d/2)/d);
+}
 Text inputFor(const Copy& c) {
     return L" -protocol_whitelist file -format_whitelist mov,matroska,webm,avi,mpeg,mpegts,asf,flv,ogg,hevc,h264 "
            L"-i \""+c.path+L"\"";
@@ -92,8 +106,8 @@ Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) 
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
     auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:stream=duration,codec_type,codec_name,width,height,channels,bit_rate:"
-        L"stream_disposition=comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title -of compact"+input,stop);
+    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:stream=duration,avg_frame_rate,codec_type,codec_name,width,height,channels,bit_rate:"
+        L"stream_disposition=comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
 }
@@ -107,14 +121,27 @@ Clip streamDetails(const std::string& data,long long bytes) {
         auto type=value(line,"codec_type"),codec=value(line,"codec_name"),lang=value(line,"language");
         bool english=lang==L"eng" || lang==L"en";
         if (type==L"video" && video.empty() && value(line,"attached_pic")!=L"1") {
+            v.fpsMilli=frameRate(line);
             videoDuration=wcstod(value(line,"duration").c_str(),nullptr);
             q.width=_wtoi(value(line,"width").c_str()); q.height=_wtoi(value(line,"height").c_str());
             video=value(line,"width")+L"×"+value(line,"height")+L" "+codec;
+            auto rate=_wtoi64(value(line,"bit_rate").c_str());
+            if (rate<=0) rate=_wtoi64(value(line,"BPS").c_str());
+            if (rate<=0) rate=_wtoi64(value(line,"BPS-eng").c_str());
+            video+=rate>0?L" · video "+std::to_wstring(rate/1000+(rate%1000>=500))+L" kb/s":
+                          L" · video bitrate unknown";
         }
         auto tag=line.find("|tag:title=");
         auto title=tag==std::string::npos?std::string{}:line.substr(tag+11);
         auto separator=title.find('|');
         if (separator!=std::string::npos) title.resize(separator);
+        Text label;
+        if (!title.empty()) {
+            wchar_t text[128];
+            int n=MultiByteToWideChar(CP_UTF8,0,title.data(),int(std::min<size_t>(title.size(),120)),text,128);
+            for (int i=0;i<n;i++) if (text[i]<32) text[i]=L' ';
+            if (n) label=L" ["+Text(text,n)+L"]";
+        }
         for (char& ch:title) if (ch>='A' && ch<='Z') ch=char(ch+32);
         auto has=[&](const char* term){return title.find(term)!=std::string::npos;};
         if (type==L"audio") {
@@ -135,7 +162,8 @@ Clip streamDetails(const std::string& data,long long bytes) {
                     q.bitrate=rate;
                 }
             }
-            audio+=L" "+lang+L" "+codec+L" "+value(line,"channels")+L"ch"+(special?L" alternate":L"");
+            audio+=L" "+(lang.empty()?L"und":lang)+L" "+codec+L" "+value(line,"channels")+L"ch"+label+
+                   (special?L" alternate":L"");
         }
         if (type==L"subtitle") {
             bool forced=value(line,"forced")==L"1";
@@ -151,7 +179,7 @@ Clip streamDetails(const std::string& data,long long bytes) {
                 }
             }
             if (lang.empty() || lang==L"und") q.unknown=1;
-            subs+=L" "+lang+L" "+codec+(forced?L" forced":L"")+
+            subs+=L" "+(lang.empty()?L"und":lang)+L" "+codec+label+(forced?L" forced":L"")+
                 (full?L" full dialogue":L"")+(signs?L" signs/songs":L"");
         }
         if (line.rfind("format|",0)!=0) continue;
@@ -165,7 +193,7 @@ Clip streamDetails(const std::string& data,long long bytes) {
     }
     if (!v.duration || video.empty()) return {};
     v.tracks=video+L" · "+std::to_wstring(v.duration/1000)+L" s · "+
-        std::to_wstring(static_cast<long long>(bytes*8.0/v.duration))+L" kb/s · Audio"+
+        L"total "+std::to_wstring(static_cast<long long>(bytes*8.0/v.duration))+L" kb/s · Audio"+
         (audio.empty()?L" none":audio)+L" · Subtitles"+(subs.empty()?L" none":subs);
     return v;
 }
@@ -241,6 +269,7 @@ Visual sampleVideo(const Copy& copy,const Settings& settings,const Canceled& sto
     if (!clip.duration) return {};
     auto input=inputFor(copy);
     Visual v;
+    v.fpsMilli=clip.fpsMilli;
     v.milliseconds=clip.duration; v.technical=clip.tracks; v.quality=clip.quality;
     Text filter=L"fps=32000/"+std::to_wstring(v.milliseconds)+L":round=near,scale=12:12:flags=area,format=yuv444p";
     auto pixels=capture(ffmpeg,L"-nostdin -threads 1"+input+L" -map 0:V:0 -an -sn -dn -vf "+filter+

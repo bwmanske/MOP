@@ -8,6 +8,7 @@ struct Clip {
     Text tracks;
     bool audio=false;
     Quality quality;
+    int fpsMilli=0;
 };
 constexpr int previewWidth=480,previewHeight=270,previewRate=24;
 constexpr size_t pictureBytes=previewWidth*previewHeight*3;

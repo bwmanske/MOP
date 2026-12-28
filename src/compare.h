@@ -19,6 +19,7 @@ struct Copy {
     long long modified=0,changed=0;
     Text technical,root;
     Quality quality;
+    Text numberingOverride{};
     Text stamp() const;
     bool unchanged(const Copy&) const;
 };
@@ -38,10 +39,11 @@ struct Visual {
     long long milliseconds=0;
     Text technical,frames,dense{};
     Quality quality{};
+    int fpsMilli=0;
 };
 struct Analysis {
     std::atomic<bool> pause{false},yielded{false};
-    std::atomic<int> total{0},done{0},failed{0};
+    std::atomic<int> total{0},done{0},failed{0},incomplete{0},retried{0};
 };
 using Sampler=std::function<Visual(const Copy&,const Settings&,const Canceled&)>;
 Visual sampleVideo(const Copy&,const Settings&,const Canceled&);

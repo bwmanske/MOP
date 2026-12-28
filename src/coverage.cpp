@@ -67,6 +67,7 @@ Text target(const MediaItem& m,const Settings& s) {
         auto prefix=edition(e.edition).empty()?Text{}:clean(e.edition)+L" - ";
         return (path/(prefix+base+ext)).wstring();
     }
+    if (e.episodes.empty() || e.season<0) return {};
     auto number=L"S"+digits(e.season);
     if (!e.season) path=path/base/L"Season 00";
     else path/=base+L" "+number+L" E"+digits(m.total);
@@ -177,7 +178,7 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
         for (int n:episodes) {
             Proposal p;
             p.group=group(m);p.source=m.copy;p.identity=identity(m,n);
-            p.episode=e.tv()?L"E"+digits(n):e.edition;
+            p.episode=e.tv()?(n<0?L"Unknown episode":L"E"+digits(n)):e.edition;
             p.detail=L"Plex drive · "+m.copy.path;
             if (!parts.empty()) p.detail+=L" · Server: "+parts.front()->title+L" "+parts.front()->edition;
             bool found=false,conflict=false;
@@ -227,7 +228,7 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
             p.source=m.copy;p.group=group(m);p.identity=identity(m,n);p.target=p.proposed=path;
             p.confidence=!m.copy.verified.empty()?L"User Verified":m.title.id.empty()?L"Unresolved":
                 std::to_wstring(m.title.score)+L"% accepted";
-            p.episode=e.tv()?L"E"+digits(n)+L" "+episodeName(m.title,n):e.edition.empty()?L"Theatrical":e.edition;
+            p.episode=e.tv()?(n<0?L"Unknown episode":L"E"+digits(n)+L" "+episodeName(m.title,n)):e.edition.empty()?L"Theatrical":e.edition;
             auto hits=verified.find(p.identity);
             if (!reliable(m)) p.status=L"Review identification or episode order";
             else if (!diskComplete || !server.complete || !(e.tv()?server.shows:server.movies))
