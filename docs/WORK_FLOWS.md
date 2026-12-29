@@ -213,6 +213,15 @@ Follow [Review Phase 13](../README.md#review-phase-13). Each test prints the nam
 - In the formats run, check **Standard** at 640×480 and 25 fps, **Wide** at 1920×1080 and 30000/1001 fps, and **Signal** at 1280×720 and 24 fps. Signal uses the larger picture and the smaller copy's 5.1 audio and selectable captions. A white square steps across the top of the image. The front left pulses coincide with four flashes. “Opening” and “Closing” accompany the first and last flashes.
 - Confirm that changed colours, mirrored content, drifting audio, optional subtitles and misplaced cue text produce no verified combined output. The muted SD and HD test files stay under `Work`. The tests exercise simulated approvals only. Do not import these generated files into a production library.
 
+### Phase 14 desktop sandbox
+
+1. Build and open [MOPSandbox](../README.md#review-phase-14) in a private build directory. The first launch starts in Dry Run. The sandbox has its own SQLite database and no production library or service connections.
+2. Choose **Enable sandbox**, confirm local writes, then **Add sample**. Wait for the generated 12-second movie and preset to pass preflight. No encode starts on this step.
+3. Choose **Pause queue** before approving to inspect pending jobs. Review the staged source and output paths, then **Approve**. Add up to three samples. Use **Run first** or **Remove** to change the queue. Removing a row leaves its files intact.
+4. Choose **Resume queue**. Watch progress or use **Pause job** and **Resume job**. Closing during processing offers minimize, pause or exit. After an interruption the next attempt restarts from the beginning. Switching to Dry Run requires new approval before further execution.
+5. Choose **Open folder** on a verified job. Check the output under `QueueLab/Encode/Movie` and the intact input under `QueueLab/Movie`. A failed job remains available for review. A space wait retries automatically.
+6. Optional controls change concurrency, notifications and tray behavior. **Simulate shutdown on success** starts a cancelable countdown after verified completion. Windows stays on.
+
 ### Future live workflow
 
 The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.
@@ -275,4 +284,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.

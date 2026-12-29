@@ -4,6 +4,7 @@
 #include "fixture_tree.h"
 #include <cmath>
 #include <set>
+#include <functional>
 #include <algorithm>
 #include <objbase.h>
 #include <fstream>
@@ -82,6 +83,7 @@ struct Lab {
     FixtureTree tree{fs::current_path()};
     fs::path root;
     int runs=0;
+    std::function<void(HANDLE,HANDLE,const Text&,const fs::path&)> supervise;
     Copy sharedSource;
     void writeNew(const fs::path& path,const std::string& data) {
         tree.destination(path);
@@ -133,8 +135,16 @@ struct Lab {
         }
         PROCESS_INFORMATION pi{};
         REQUIRE(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,
-            CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,env.data(),root.c_str(),&si,&pi));
+            CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|(supervise?CREATE_SUSPENDED:0),env.data(),root.c_str(),&si,&pi));
         Handle proc{pi.hProcess},thread{pi.hThread};
+        if (supervise) {
+            try { supervise(proc.h,thread.h,key,log); }
+            catch (...) {
+                TerminateProcess(proc.h,1);
+                WaitForSingleObject(proc.h,5000);
+                throw;
+            }
+        }
         if (WaitForSingleObject(proc.h,90000)!=WAIT_OBJECT_0) {
             TerminateProcess(proc.h,1);WaitForSingleObject(proc.h,5000);
             throw std::runtime_error("Synthetic tool timeout");

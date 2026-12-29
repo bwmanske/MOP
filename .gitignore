@@ -72,6 +72,9 @@
 !/tests/synthetic_lab.h
 !/tests/synthetic_tracks.cpp
 !/tests/synthetic_formats.cpp
+!/tests/sandbox_queue.h
+!/tests/sandbox_page.inl
+!/tests/sandbox_tests.cpp
 !/tests/fixture_tree.h
 !/tests/fixture_tree_tests.cpp
 !/src/output_checks.cpp

@@ -26,6 +26,19 @@ if(BUILD_TESTING)
     find_program(MOP_HANDBRAKE HandBrakeCLI HINTS "$ENV{ProgramFiles}/HandBrake" REQUIRED)
     find_program(MOP_FFMPEG ffmpeg REQUIRED)
     find_program(MOP_FFPROBE ffprobe REQUIRED)
+    # Compile the native shell a second time. No execution path is linked into MOP.
+    add_executable(MOPSandbox WIN32 src/main.cpp src/mop.rc src/output_checks.cpp)
+    add_executable(sandbox_tests tests/sandbox_tests.cpp src/output_checks.cpp src/main.cpp src/mop.rc)
+    target_compile_definitions(sandbox_tests PRIVATE MOP_QUEUE_TEST)
+    foreach(target IN ITEMS MOPSandbox sandbox_tests)
+      target_include_directories(${target} PRIVATE tests)
+      target_link_libraries(${target} PRIVATE playback dwmapi comdlg32 advapi32 uuid)
+      target_compile_definitions(${target} PRIVATE MOP_SANDBOX
+        MOP_TEST_ROOT=L"${CMAKE_CURRENT_BINARY_DIR}" HB_EXE=L"${MOP_HANDBRAKE}"
+        FF_EXE=L"${MOP_FFMPEG}" PROBE_EXE=L"${MOP_FFPROBE}")
+    endforeach()
+    add_test(NAME sandbox_queue COMMAND sandbox_tests)
+    set_tests_properties(sandbox_queue PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     add_executable(fixture_tree_tests tests/fixture_tree_tests.cpp)
     add_test(NAME fixture_isolation COMMAND "${CMAKE_COMMAND}" -E env
       "MOP_TEST_BINARY=$<TARGET_FILE:fixture_tree_tests>"

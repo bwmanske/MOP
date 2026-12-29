@@ -66,6 +66,21 @@ public:
     void check() const {
         for (auto& item:pins) verify(item.first);
     }
+#ifdef MOP_SANDBOX
+    // Restore only fixed, immediate children of a pinned queue location.
+    void reopen(const Path& path) {
+        relative(path);
+        verify(path.parent_path());
+        if (!pins.count(path)) pin(path);
+        verify(path);
+    }
+    std::wstring identity(const Path& path) const {
+        verify(path);
+        auto info=pins.at(path).identity();
+        return std::to_wstring(info.dwVolumeSerialNumber)+L"-"+
+            std::to_wstring(info.nFileIndexHigh)+L"-"+std::to_wstring(info.nFileIndexLow);
+    }
+#endif
     void ensure(const Path& directory) {
         auto rel=relative(directory);
         check();

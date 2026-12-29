@@ -15,11 +15,12 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
+- Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
 - Phase 10 validates preset exports, streams, subtitle timestamps, candidate cuts and free space in Dry Run. Before live execution, confirm effective encoder behavior, no burn-in, dialogue synchronization, story continuity and the actual output size. Recheck capacity immediately before any future write. A preview is never an approval.
 - Phase 11 uses generated single-soundtrack fixtures. Before any live processing, verify effective HandBrake audio choices with multiple soundtracks, personal preset exports, external subtitle formats and real-world timing under separate authorization. Explicit track selection in a synthetic MKV trial produced MP3 despite an AAC export. Always check the resulting stream.
+- Phase 14 uses a dedicated three-row desktop sandbox with generated movie inputs and simulated shutdown. Real media, personal presets, production queue integration, real shutdown and service interoperability require later validation and permission. No quarantine work is authorized.
 - Phase 13 checks known visual markers, generated tones and plain text cues. Independently validate real cuts, dialogue offsets, subtitle styling and other channel layouts before relying on these results outside the lab.
 - Phase 12 expands isolated tests. Personal presets, additional subtitle formats, real dialogue synchronization and other frame cadences still require separate validation. Do not treat generated test results as approval to process live media.
 - Establish independently reviewed title and duplicate labels for representative acceptance testing. Keep calibration examples separate. Filename-derived expectations and technical stream counts cannot establish identification accuracy.

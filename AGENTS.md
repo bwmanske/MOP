@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Phase 13 isolated processing tests
+## Phase 14 isolated desktop queue
 
 Before working, read:
 - docs/ROADMAP.md
@@ -10,9 +10,9 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval. See [the roadmap](docs/ROADMAP.md) for proposed work.
+Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval. See [the roadmap](docs/ROADMAP.md) for proposed work.
 
-Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 covers encoding plans, track selection, naming, preflight and a persistent Dry Run queue. Phase 10 validates exported HandBrake presets, stream compatibility, subtitle timing, candidate cut points and available space in Dry Run. Phase 11 permits actual processing only inside the opt-in synthetic test executable, with generated inputs and presets in an isolated local build directory. Phase 12 extends these isolated fixtures to multiple audio streams, external subtitles, anime defaults and variable frame rates. Phase 13 adds generated format, surround, episode continuity and matching-edition combination tests on `feature/phase-13`. Keep processing out of the desktop application and Dry Run. Live processing and quarantine remain deferred. Never turn preview rows into execution approvals. Plex replacements and source cleanup are out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
+Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 covers encoding plans, track selection, naming, preflight and a persistent Dry Run queue. Phase 10 validates exported HandBrake presets, stream compatibility, subtitle timing, candidate cut points and available space in Dry Run. Phase 11 permits actual processing only inside the opt-in synthetic test executable, with generated inputs and presets in an isolated local build directory. Phase 12 extends these isolated fixtures to multiple audio streams, external subtitles, anime defaults and variable frame rates. Phase 13 adds generated format, surround, episode continuity and matching-edition combination tests on `feature/phase-13`. Phase 14 uses `feature/phase-14` and an opt-in desktop build, `MOPSandbox`, with generated disposable movies and presets only. Keep execution out of normal `MOP` builds and Dry Run. Do not connect live services, reuse real settings, accept external media or shut down Windows. Live processing and quarantine remain deferred. Never turn preview rows into execution approvals. Plex replacements and source cleanup are out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

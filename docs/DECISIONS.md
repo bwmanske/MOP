@@ -402,4 +402,10 @@ The user authorized Phase 13 on a new branch from main under the roadmap, requir
 
 ### Phase 13 corrective review
 
-The user approved correcting five findings on the Phase 13 branch. Test spatial and colour differences, silent stereo encodes, misplaced subtitle text, single-episode story material and unconfirmed forced subtitles. Exercise short fades through actual isolated encoding. Repeat synthetic tests, Dry Run and isolation checks and review before merging. Phase 14 remains on hold.
+The user approved correcting five findings on the Phase 13 branch. Test spatial and colour differences, silent stereo encodes, misplaced subtitle text, single-episode story material and unconfirmed forced subtitles. Exercise short fades through actual isolated encoding. Repeat synthetic tests, Dry Run and isolation checks and review before merging. Phase 14 remained on hold during that review.
+
+## Phase 14 authorization
+
+The user approved Phase 13 and its merge into main, then authorized Phase 14 under the roadmap, requirements and detailed design. Use an isolated desktop queue with disposable media and simulated services. Phase 15 requires separate authorization.
+
+The implementation uses a second build of the Windows shell with generated movie inputs and no library, network or production settings workflow. Approval applies only to a generated job. Shutdown is simulated. These sandbox choices do not change the requirements for production processing.

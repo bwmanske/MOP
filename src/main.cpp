@@ -1,4 +1,7 @@
 #include "storage.h"
+#ifdef MOP_SANDBOX
+#include "sandbox_queue.h"
+#endif
 #include "playback.h"
 #include <future>
 #include <windowsx.h>
@@ -11,8 +14,13 @@
 
 using namespace mop;
 namespace {
+#ifdef MOP_SANDBOX
+constexpr wchar_t title[]=L"MOP — Isolated encoding sandbox";
+constexpr wchar_t windowClass[]=L"MOP.Sandbox";
+#else
 constexpr wchar_t title[]=L"MOP — Media Organizer for Plex";
 constexpr wchar_t windowClass[]=L"MOP.Main";
+#endif
 constexpr wchar_t runKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT trayMessage=WM_APP+1;
 const UINT taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
@@ -150,6 +158,9 @@ struct Window {
     size_t noticeIndex=0;
     NOTIFYICONDATAW tray{};
 
+#ifdef MOP_SANDBOX
+#include "sandbox_page.inl"
+#endif
     ~Window() {
         for (auto font:fonts) DeleteObject(font);
         DeleteObject(surface);
@@ -220,7 +231,11 @@ struct Window {
         banner=CreateWindowExW(0,L"STATIC",text,WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|SS_OWNERDRAW|SS_NOTIFY,
             0,0,width,px(50),hwnd,HMENU(INT_PTR(ModeBanner)),nullptr,nullptr);
         controls.push_back(banner);
+#ifdef MOP_SANDBOX
+        modeButton=child(700,dry?L"Enable sandbox":L"Enter Dry Run",0,8,178,34);
+#else
         modeButton=child(Dry,dry?L"Review live mode":L"Switch to Dry Run",0,8,178,34);
+#endif
         SetWindowPos(banner,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         SetWindowPos(modeButton,HWND_TOP,width-px(194),px(8),px(178),px(34),SWP_NOACTIVATE);
     }
@@ -235,11 +250,17 @@ struct Window {
             draw(d.hDC,rect(20,4,148,42),L"MOP",Heading,RailInk);
             x=198;
         }
+#ifdef MOP_SANDBOX
+        draw(d.hDC,rect(x,10,138,28),dry?L"DRY RUN":L"SANDBOX",Bold,fg);
+        draw(d.hDC,rect(x+142,10,std::max(0,int(width/scale)-x-350),28),
+            dry?L"Media protected":L"Generated media only. Shutdown simulated.",Body,fg);
+#else
         draw(d.hDC,rect(x,10,138,28),dry?L"✓   DRY RUN":L"⚠   LIVE MODE",Bold,fg);
         RECT detail{px(x+144),px(10),width-px(212),px(38)};
         if (detail.right-detail.left>px(110))
             draw(d.hDC,detail,dry?L"Media stays unchanged. Settings can be saved.":
                  L"Live mode   ·   Approved moves may resume.",Body,fg);
+#endif
     }
     void buttonPaint(DRAWITEMSTRUCT& d) {
         if (d.CtlID==ModeBanner) { paintHeader(d); return; }
@@ -1827,6 +1848,11 @@ struct Window {
                 OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,
                 i==Symbol?L"Segoe MDL2 Assets":L"Segoe UI");
         }
+#ifdef MOP_SANDBOX
+        saved.values[L"dry"]=lab->dry?L"1":L"0";
+        createHeader(viewportWidth);
+        sandboxPage();
+#else
         box(0,0,174,h,Rail);
         for (int i=0;i<8;++i) child(Overview+i,nav[i],0,i==7?h-85:72+i*49,174,45);
         createHeader(viewportWidth);
@@ -1846,6 +1872,7 @@ struct Window {
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs",Body,Muted);
         label(w-200,h-33,185,L"Phase 10   ·   Checks",Body,Muted);
+#endif
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -2134,6 +2161,10 @@ struct Window {
     }
     void command(int id,int code,HWND control) {
         if (building) return;
+#ifdef MOP_SANDBOX
+        sandboxCommand(id);
+        return;
+#endif
         if (id==RootList && code==LBN_SELCHANGE) {
             int row=int(SendMessageW(control,LB_GETCURSEL,0,0));
             if (row<0) return;
@@ -2300,6 +2331,14 @@ struct Window {
         GetCursorPos(&point);
         HMENU menu=CreatePopupMenu();
         AppendMenuW(menu,MF_STRING,ShowWindowItem,L"Open MOP");
+#ifdef MOP_SANDBOX
+        AppendMenuW(menu,MF_STRING,701,lab->paused?L"Resume queue":L"Pause queue");
+        for (size_t i=0;i<lab->jobs.size();++i) {
+            auto& job=lab->jobs[i];
+            if (job.state==sandbox::Running || job.state==sandbox::Stopped)
+                AppendMenuW(menu,MF_STRING,720+i,(job.title()+L" — "+jobStatus(job)).c_str());
+        }
+#endif
         AppendMenuW(menu,MF_STRING,Quit,L"Exit");
         SetForegroundWindow(hwnd);
         TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
@@ -2359,6 +2398,10 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
+#ifdef MOP_SANDBOX
+        if (wp==14 && !self->building && IsWindowEnabled(hwnd)) self->sandboxTick();
+        return 0;
+#endif
         if (wp==3 && !self->building) {
             SetTimer(hwnd,3,15*60*1000,nullptr);
             self->maintenance();
@@ -2392,6 +2435,10 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     case WM_APP+2: self->restore(); return 0;
     case WM_CLOSE:
+#ifdef MOP_SANDBOX
+        if (self->sandboxClose()) DestroyWindow(hwnd);
+        return 0;
+#endif
         self->collect();
         if (self->busy()) {
             if (self->scanning) self->scanning->interrupt=true;
@@ -2412,9 +2459,20 @@ LRESULT CALLBACK dispatch(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 
 int run(HINSTANCE instance,int show) {
     Window app;
+#ifdef MOP_SANDBOX
+    fs::current_path(fs::path(MOP_TEST_ROOT));
+    app.saved=app.draft=app.disk=defaults(false);
+    app.page=Encoding;
+    Text workspace=L"QueueLab";
+#ifdef MOP_QUEUE_TEST
+    workspace=L"Screen-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+#endif
+    Text key=instanceName((fs::current_path()/workspace).wstring());
+#else
     app.config=configPath(executable().parent_path(),appData());
     if (!app.startup()) return 0;
     Text key=instanceName(app.saved.values.at(L"data"));
+#endif
     HANDLE lock=CreateMutexW(nullptr,FALSE,key.c_str());
     if (!lock) return 1;
     if (GetLastError()==ERROR_ALREADY_EXISTS) {
@@ -2424,7 +2482,12 @@ int run(HINSTANCE instance,int show) {
         CloseHandle(lock);
         return 0;
     }
+#ifdef MOP_SANDBOX
+    app.lab=std::make_unique<sandbox::Queue>(workspace);
+    app.saved.values[L"tray"]=app.lab->tray?L"1":L"0";
+#else
     app.openStorage();
+#endif
     WNDCLASSW wc{};
     wc.lpfnWndProc=dispatch;
     wc.hInstance=instance;
@@ -2443,6 +2506,9 @@ int run(HINSTANCE instance,int show) {
     if (!hwnd) return 1;
     SetPropW(hwnd,key.c_str(),HANDLE(INT_PTR(1)));
     ShowWindow(hwnd,show);
+#ifdef MOP_SANDBOX
+    SetTimer(hwnd,14,150,nullptr);
+#else
     SetTimer(hwnd,3,2500,nullptr);
     SetTimer(hwnd,5,1000,nullptr);
     // A conflict detected on launch must not silently restore Live mode
@@ -2452,6 +2518,7 @@ int run(HINSTANCE instance,int show) {
         app.notice=L"Dry Run active. Correct the folder conflict and save.";
         app.refresh();
     }
+#endif
     MSG msg{};
     while (GetMessageW(&msg,nullptr,0,0)>0) {
         if (app.viewer && (msg.hwnd==app.viewer || IsChild(app.viewer,msg.hwnd))) {
@@ -2472,18 +2539,42 @@ int run(HINSTANCE instance,int show) {
     }
     if (app.task.valid()) app.task.wait();
     app.storage.reset();
+#ifdef MOP_SANDBOX
+    app.lab.reset();
+    SetThreadExecutionState(ES_CONTINUOUS);
+#endif
     CloseHandle(lock);
     return 0;
 }
 }
+#ifdef MOP_QUEUE_TEST
+int testDesktop() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
+    int result=run(GetModuleHandleW(nullptr),SW_SHOWNOACTIVATE);
+    CoUninitialize();
+    return result;
+}
+#else
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
+#ifdef MOP_SANDBOX
+    int argc=0;
+    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    LocalFree(argv);
+    if (argc!=1) return 2;
+#endif
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
     int result=1;
     try { result=run(instance,show); }
     catch (...) {
+#ifdef MOP_SANDBOX
+        MessageBoxW(nullptr,L"Cannot open the isolated queue. Check the build directory, tools and database. No reset was attempted.",title,MB_ICONERROR);
+#else
         MessageBoxW(nullptr,L"Unable to load MOP settings. Check the saved file and permissions. No settings were reset.",title,MB_ICONERROR);
+#endif
     }
     CoUninitialize();
     return result;
 }
+#endif

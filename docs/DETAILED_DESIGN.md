@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
+**Phase**  Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -287,6 +287,16 @@ For each generated TV interval check the planned fade pair, two ordered scene ma
 For the generated movie pair, bind a simulated approval to both source digests. Check the edition and full picture sequence before comparing four audio markers with their corresponding flashes. Correct only the consistent measured delay in the generated soundtrack. Preserve the independently aligned subtitle clock. Verify the final media, metadata and both input digests before accepting the result. The fixture timing tolerances apply only to these generated signals.
 
 Measure spatial brightness and colour on an 8×8 grid for each generated movie frame. Compare the moving marker, background and flashes with the fixture schedule. Decode both stereo channels and check amplitude and frequency in successive 100 ms windows. For the English movie requiring translations, require a confirmed forced donor flag and the planner's selection before combining. Preserve the flag through conversion. Compare each complete subtitle record with independently probed packet times, expected text and its position in the sequence. Ignore only empty two-byte timed text packets in the generated MP4.
+
+### Phase 14 isolated desktop queue
+
+Build a second version of the native shell only when testing and synthetic processing are enabled. Use the Encoding workspace with the shared planner, preflight, generated presets, tool runner and verified output checks. The normal executable retains only its simulated encoding workflow. No real database, settings, staging plans or directory arguments enter this queue.
+
+The sandbox keeps a separate SQLite checkpoint and event history in the build directory. Generate the sample and its preset only after leaving Dry Run. Each generated movie has a unique numeric identifier. Review and approve each job independently. Recheck source and preset hashes, file identity, tool paths and stamps, the destination directory identity and target availability. Pin directories and deny writes to the input and preset during processing. Check the 10 GiB reserve plus a conservative 128 MiB allocation for each concurrent sample. Retry space waits automatically.
+
+The window owns queue transitions. Workers run private tool processes, report stage progress and supervise pause and cancellation. Queue pause drains active encodes. A job pause suspends only its current private tool. An interrupted encode starts over in a fresh attempt directory. An explicit pause survives restart. Switching to Dry Run persists the mode, stops tools and revokes pending approvals. Retain failed attempts in the private workspace for review.
+
+Check the final movie by full decode, frame timing, 720p dimensions, stereo tone, stream properties, metadata and packet comparison. Journal the candidate digest before publishing with a non-overwriting rename. Confirm the final digest before marking success. On restart reconcile a pending publication against that digest. Never remove the staged source. Simulate a one-use 60-second shutdown countdown only after a nonempty verified queue is idle. Recheck outputs before reporting the simulation. No shutdown command runs.
 
 ### Full processing workflow
 

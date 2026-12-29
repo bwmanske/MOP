@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
+Status: Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
 
 Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations. Phase 6 covers movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
@@ -353,6 +353,10 @@ Expand synthetic processing to exercise audio selection from multiple soundtrack
 
 Exercise generated SD through 4K material, surround audio, additional subtitle formats and frame rates, single episodes and multi-episode sources with at least three episodes. Verify scene order, sound, cut boundaries and selectable subtitles. Test individual combinations on matching editions, correct a known constant offset and hold ambiguous cuts, differing scenes, incompatible editions and progressive drift for review. Keep all processing inside the opt-in synthetic tests.
 
+### Phase 14 scope
+
+Connect an isolated desktop encoding queue to disposable generated inputs. Require fresh job approval, enforce Dry Run, verify capacity and preserve staging sources on interruption or failure. Exercise progress, independent pause controls, restart, notifications and a cancelable simulated shutdown. Leave normal application execution, production paths and quarantine outside this phase.
+
 ### Queue, verification and delivery
 
 - MediaOrganizer manages the encoding queue and automatically launches HandBrakeCLI for approved jobs that require encoding outside Dry Run.
@@ -582,4 +586,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–12 were approved and merged. Phase 13 is authorized. Wait for explicit authorization before Phase 14.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–13 were approved and merged. Phase 14 is authorized. Wait for explicit authorization before Phase 15.
