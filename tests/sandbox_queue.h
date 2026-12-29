@@ -9,11 +9,12 @@
 #include <future>
 #include <iomanip>
 #include <memory>
+#include <mutex>
 
 namespace sandbox {
 using namespace synthetic;
 constexpr unsigned long long reserve=10ull<<30, allowance=128ull<<20;
-enum State { Preparing, Review, Ready, Waiting, Running, Stopped, Publishing, Verified, Failed, Held };
+enum State { Preparing, Review, Ready, Waiting, Running, Stopped, Publishing, Verified, Failed, Held, AwaitingOutput };
 struct SpaceWait : std::runtime_error {
     SpaceWait():std::runtime_error("Insufficient reserved space") {}
 };
@@ -259,25 +260,26 @@ struct Queue {
             Job job;
             int state;
             REQUIRE(in>>job.id>>state>>job.attempts>>std::quoted(job.evidence)>>std::quoted(job.digest)>>std::quoted(job.issue));
-            REQUIRE(job.id>0 && job.id<=serial && ids.insert(job.id).second && state>=Preparing && state<=Held);
+            REQUIRE(job.id>0 && job.id<=serial && ids.insert(job.id).second && state>=Preparing && state<=AwaitingOutput);
             job.state=State(state);
             jobs.push_back(job);
         }
         REQUIRE((in>>std::ws).eof());
+        if (!dry && !vault.recoverGroups()) event(L"Contributors pending review. Check staging and quarantine.");
         if (!jobs.empty()) {
             for (auto path:{stage,output.parent_path(),output}) tree.reopen(path);
             for (auto& j:jobs) {
+                recoverEvidence(j);
                 if (j.state==Preparing) fail(j,L"Sample generation interrupted. Remove and add another.");
-                else if (j.state==Publishing || j.state==Verified) {
+                else if (j.state==Publishing || j.state==Verified || j.state==AwaitingOutput) {
                     if (j.state==Publishing && !fs::exists(target(j))) {
                         j.state=Ready;j.issue=L"Interrupted publication. Recheck and restart.";
-                    } else if (verified(j)) j.state=Verified;
-                    else fail(j,L"Output missing or changed. Review both files.");
+                    } else checkOutput(j);
                 } else if (j.state==Running || j.state==Stopped) {
                     j.state=j.state==Stopped?Held:Ready;
                     j.issue=L"Interrupted. Restart from beginning.";
                 }
-                if (dry && j.state!=Verified && j.state!=Failed) j.state=Review;
+                if (dry && j.state!=Verified && j.state!=Failed && j.state!=AwaitingOutput) j.state=Review;
             }
         }
         save();
@@ -296,6 +298,24 @@ struct Queue {
     bool verified(const Job& j) const {
         try {return j.digest.size()==64 && fingerprint(target(j)).digest==j.digest;}
         catch (...) {return false;}
+    }
+    ULONGLONG nextOutputCheck=0;
+    bool checkOutput(Job& j) {
+        Text observed;
+        try {
+            REQUIRE(j.digest.size()==64);
+            observed=fingerprint(target(j)).digest;
+        } catch (...) {
+            armed=false;deadline=0;
+            if (j.state!=AwaitingOutput) {
+                j.state=AwaitingOutput;j.issue=L"Output unavailable. Verification pending.";
+                event(j.title()+L" — "+j.issue);save(&j);
+            }
+            return false;
+        }
+        if (observed!=j.digest) {fail(j,L"Verified output changed.");return false;}
+        if (j.state!=Verified) {j.state=Verified;j.issue.clear();save(&j);}
+        return true;
     }
     void event(Text message) {notice=pendingErrors.empty()?message:pendingErrors;++notices;}
     void fail(Job& j,Text reason) {
@@ -328,10 +348,23 @@ struct Queue {
     }
     bool restoreOriginal(Job& job,bool alternate) {
         if (dry || !vault.restore(job.id,true,true,alternate,!alternate)) return false;
+        if (!alternate) recoverEvidence(job);
+        return true;
+    }
+    void recoverEvidence(Job& job) {
+        Store::Statement pending(store.db,"SELECT stage,stamp FROM restored_input WHERE id=?");
+        sqlite3_bind_int(pending.q,1,job.id);
+        int rc=sqlite3_step(pending.q);
+        if (rc==SQLITE_DONE) return;
+        REQUIRE(rc==SQLITE_ROW && sqlite3_column_bytes16(pending.q,0)>0 && sqlite3_column_bytes16(pending.q,1)>0);
+        Text stagePath=static_cast<const wchar_t*>(sqlite3_column_text16(pending.q,0));
+        Text stamp=static_cast<const wchar_t*>(sqlite3_column_text16(pending.q,1));
+        REQUIRE(sqlite3_step(pending.q)==SQLITE_DONE);
         // The rename updates NTFS change time. Rebind only that field after
         // checking the original identity, digest, preset, tools and directories.
-        if (!alternate) try {
+        try {
             auto copy=fingerprint(input(job));
+            REQUIRE(stagePath==copy.path && stamp==copy.stamp());
             auto current=evidence(job);
             auto prefix=copy.stamp()+L"/";
             auto begin=job.evidence.find(prefix);
@@ -340,14 +373,20 @@ struct Queue {
                 auto end=job.evidence.find(L'/',begin);
                 auto expected=job.evidence;
                 expected.replace(begin,end-begin,std::to_wstring(copy.changed));
-                if (expected==current) {job.evidence=current;save(&job);}
+                if (expected==current) {
+                    job.evidence=current;save(&job);
+                    Store::Statement clear(store.db,"DELETE FROM restored_input WHERE id=?");
+                    sqlite3_bind_int(clear.q,1,job.id);
+                    REQUIRE(sqlite3_step(clear.q)==SQLITE_DONE);
+                    return;
+                }
             }
-        } catch (const std::exception&) {event(L"Restored. Review source and preset before reuse.");}
-        return true;
+        } catch (const std::exception&) {}
+        event(L"Restored. Review source and preset before reuse.");
     }
     bool quarantine(Job& job,bool approved) {
         if (dry || !approved || job.state!=Verified || vault.held(job.id)) return false;
-        if (!verified(job)) {fail(job,L"Output changed.");return false;}
+        if (!checkOutput(job)) return false;
         retention::Plan plan;
         plan.approved=true;
         plan.detail=job.name()+L" / 720p / English stereo / Queue720";
@@ -358,6 +397,8 @@ struct Queue {
             auto copy=fingerprint(path);
             if (job.evidence!=evidence(job)) return false;
             plan.sources.push_back({job.id,L"Movie",L"LAB",path,path,copy.stamp()});
+            plan.edition=job.name();
+            plan.certify();
         } catch (...) {return false;}
         armed=false;deadline=0;
         return vault.enter(plan);
@@ -417,10 +458,18 @@ struct Queue {
         auto source=probe(p.source);
         REQUIRE(source.sound.size()==1 && source.captions.empty());
         lab.audioDuration(input(job),source);
+        // Keep short-lived WinRT preset parser apartments from overlapping
+        // activation and teardown. Tool execution remains concurrent.
+        static std::mutex preflight;
+        std::unique_lock<std::mutex> guard(preflight);
         auto plan=planEncode(p,source,s,{},false);
         Timing timing;
         REQUIRE(plan.external.empty());
         validatePreview(p,source,s,readProfiles(s),timing,plan,[&]{return control.stop.load();});
+        guard.unlock();
+#ifdef MOP_QUEUE_TEST
+        if (!plan.review.empty()) std::wcerr<<L"Generated preflight: "<<plan.review<<std::endl;
+#endif
         REQUIRE(plan.review.empty() && plan.encode && !plan.mkv && plan.sound.index==1 &&
             plan.preset==L"Queue720" && !plan.estimateIncomplete && plan.estimate>0 &&
             plan.estimate<allowance/2 && fs::path(plan.output)==target(job));
@@ -515,13 +564,14 @@ struct Queue {
             reserved=0;
             for (auto& j:jobs) {
                 if (j.state==Preparing) {j.state=Failed;j.issue=L"Generation cancelled. Remove this row.";}
-                else if (j.state!=Verified && j.state!=Failed) j.state=Review;
+                else if (j.state!=Verified && j.state!=Failed && j.state!=AwaitingOutput) j.state=Review;
             }
             if (checkpointError) std::rethrow_exception(checkpointError);
             REQUIRE(revoked);
         } else {
             REQUIRE(permit.open(root/L"execution.permit",true));
             dry=false;
+            if (!vault.recoverGroups()) event(L"Contributors pending review.");
         }
         save();
     }
@@ -550,12 +600,12 @@ struct Queue {
     void countdown(ULONGLONG now,bool busy) {
         if (!armed || !complete() || busy) {deadline=0;return;}
         if (!deadline) {
-            for (auto& j:jobs) if (!verified(j)) {fail(j,L"Output changed. Countdown cancelled.");return;}
+            for (auto& j:jobs) if (!checkOutput(j)) return;
             deadline=now+60000;return;
         }
         if (now<deadline) return;
         armed=false;deadline=0;
-        for (auto& j:jobs) if (!verified(j)) {fail(j,L"Output changed. Countdown cancelled.");return;}
+        for (auto& j:jobs) if (!checkOutput(j)) return;
         simulated=true;
         event(L"Shutdown simulated. Windows will remain on.");
     }
@@ -582,8 +632,7 @@ struct Queue {
             FixtureTree attempt(result.candidate.parent_path());
             REQUIRE(fingerprint(result.candidate).digest==j.digest);
             publish(tree,result.candidate,target(j));
-            REQUIRE(verified(j));
-            j.state=Verified;j.issue.clear();save(&j);
+            if (!checkOutput(j)) return;
             event(j.title()+L" verified. Staging source preserved.");
         } catch (const SpaceWait&) {
             if (j.state==Preparing) {fail(j,L"Insufficient space to prepare sample.");return;}
@@ -597,6 +646,10 @@ struct Queue {
     }
     void tick() {
         if (dry) return;
+        if (GetTickCount64()>=nextOutputCheck) {
+            nextOutputCheck=GetTickCount64()+5000;
+            for (auto& j:jobs) if (j.state==AwaitingOutput) checkOutput(j);
+        }
         for (auto& j:jobs) if (j.active() && j.state!=Stopped &&
             workers.at(j.id)->result.wait_for(std::chrono::milliseconds(0))==std::future_status::ready) finish(j);
         if (!paused) for (auto& j:jobs) {

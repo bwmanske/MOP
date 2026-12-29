@@ -2,6 +2,7 @@
 #ifndef MOP_SANDBOX
 #error Disposable sandbox only
 #endif
+struct Queue;
 namespace retention {
 enum Reason { Encoded=1, Existing=2, Duplicate=4, Unplayable=8, Multiple=16 };
 inline Text label(int reason) {
@@ -39,6 +40,24 @@ struct Plan {
     Text detail;
     bool approved=false,individual=false;
     int confidence=100;
+    Text edition;
+private:
+    friend struct Journal;
+    friend struct sandbox::Queue;
+    friend struct MediaVerifier;
+    // Issued only by the verified desktop job or the generated-media verifier.
+    // Bind the complete selection, including contributor order and file identities.
+    Text receipt;
+    Text binding() const {
+        std::wostringstream out;
+        out<<primary<<L' '<<std::quoted(edition);
+        for (auto& s:sources) out<<L" S "<<s.id<<std::quoted(s.type)<<std::quoted(s.drive)
+            <<std::quoted(s.original.wstring())<<std::quoted(s.stage.wstring())<<std::quoted(s.stamp);
+        for (auto& k:required) out<<L" K "<<std::quoted(k);
+        for (auto& r:produced) out<<L" R "<<std::quoted(r.key)<<std::quoted(r.output.wstring())<<std::quoted(r.digest);
+        return out.str();
+    }
+    void certify() {receipt=binding();}
 };
 struct Entry {
     int id=0;
@@ -51,13 +70,15 @@ struct Journal {
     const bool& dry;
     using Query=Store::Statement;
     void init() {
-        store.sql("CREATE TABLE IF NOT EXISTS quarantine("
+        store.sql("CREATE TABLE IF NOT EXISTS entering_group(operation INTEGER,member INTEGER PRIMARY KEY,total INTEGER);"
+            "CREATE TABLE IF NOT EXISTS restored_input(id INTEGER PRIMARY KEY,stage TEXT,stamp TEXT);"
+            "CREATE TABLE IF NOT EXISTS quarantine("
             "id INTEGER PRIMARY KEY,reason TEXT,reasons TEXT,origin TEXT,stage TEXT,path TEXT UNIQUE,"
             "stamp TEXT,state TEXT,target TEXT,evidence TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP,policy TEXT);"
             "CREATE TABLE IF NOT EXISTS retention_history(at TEXT DEFAULT CURRENT_TIMESTAMP,"
             "item INTEGER,name TEXT,action TEXT,reason TEXT);"
             "DELETE FROM retention_history WHERE at < datetime('now','-30 days');");
-        for (auto& e:list()) if (e.state==L"Entering" || e.state==L"Restoring") reconcile(e);
+        for (auto& e:list()) if (e.state==L"Restoring" || (e.state==L"Entering" && !grouped(e.id))) reconcile(e);
     }
     std::vector<Entry> list(int id=0,const Text& reason={},const Text& location={},const Text& date={}) const {
         Query q(store.db,"SELECT id,reason,reasons,origin,stage,path,stamp,state,target,evidence,created,policy "
@@ -108,9 +129,15 @@ struct Journal {
             REQUIRE(fs::path(e.target).filename()==fs::path(e.origin).filename());
         }
     }
-    void record(const Entry& e,const Text& action,bool removed=false) {
-        store.sql("BEGIN IMMEDIATE");
+    void record(const Entry& e,const Text& action,bool removed=false,bool nested=false) {
+        if (!nested) store.sql("BEGIN IMMEDIATE");
         try {
+            if (action==L"Restored" && e.target==e.stage && e.reason==label(Encoded)) {
+                Query pending(store.db,"INSERT OR REPLACE INTO restored_input VALUES(?,?,?)");
+                sqlite3_bind_int(pending.q,1,e.id);
+                pending.bind(2,e.stage);pending.bind(3,e.stamp);
+                REQUIRE(sqlite3_step(pending.q)==SQLITE_DONE);
+            }
             Query log(store.db,"INSERT INTO retention_history(item,name,action,reason) VALUES(?,?,?,?)");
             sqlite3_bind_int(log.q,1,e.id);
             log.bind(2,fs::path(e.origin).filename().wstring());log.bind(3,action);log.bind(4,e.reasons);
@@ -120,8 +147,8 @@ struct Journal {
             sqlite3_bind_int(change.q,1,e.id);
             if (!removed) {change.bind(2,action);change.bind(3,e.target);}
             REQUIRE(sqlite3_step(change.q)==SQLITE_DONE && sqlite3_changes(store.db)==1);
-            store.sql("COMMIT");
-        } catch (...) {sqlite3_exec(store.db,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
+            if (!nested) store.sql("COMMIT");
+        } catch (...) {if (!nested) sqlite3_exec(store.db,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
     }
     // Atomic, same-volume rename of the checked handle. No copy/delete fallback.
     void move(const fs::path& from,const fs::path& to,const Text& stamp) {
@@ -151,6 +178,7 @@ struct Journal {
         REQUIRE(SetFileInformationByHandle(h.h,FileRenameInfo,rename,DWORD(storage.size())));
     }
     bool reconcile(const Entry& e) {
+        if (grouped(e.id)) return false;
         try {
             check(e);
             bool entering=e.state==L"Entering";
@@ -166,7 +194,7 @@ struct Journal {
         return false;
     }
     bool restore(int id,bool approved,bool online=true,bool alternative=false,bool failedJob=false) {
-        if (dry || !approved) return false;
+        if (dry || !approved || grouped(id)) return false;
         auto rows=list(id);
         if (rows.size()!=1 || id<=0) return false;
         auto e=rows.front();
@@ -208,6 +236,72 @@ struct Journal {
         }
         return unresolved;
     }
+    bool grouped(int id) const {
+        Query row(store.db,"SELECT 1 FROM entering_group WHERE member=?");
+        sqlite3_bind_int(row.q,1,id);
+        int rc=sqlite3_step(row.q);
+        REQUIRE(rc==SQLITE_ROW || rc==SQLITE_DONE);
+        return rc==SQLITE_ROW;
+    }
+    // No contributor becomes independently restorable until every rename is
+    // confirmed. Interrupted batches roll back together, including after restart.
+    bool settle(int operation,bool rollback) {
+        if (dry) return false;
+        std::vector<Entry> members;
+        std::vector<bool> moved;
+        {
+            Query rows(store.db,"SELECT member,total FROM entering_group WHERE operation=? ORDER BY member");
+            sqlite3_bind_int(rows.q,1,operation);
+            int total=0,rc;
+            while ((rc=sqlite3_step(rows.q))==SQLITE_ROW) {
+                int expected=sqlite3_column_int(rows.q,1);
+                if (total && total!=expected) return false;
+                total=expected;
+                auto found=list(sqlite3_column_int(rows.q,0));
+                if (found.size()!=1 || found.front().state!=L"Entering") return false;
+                members.push_back(found.front());
+            }
+            REQUIRE(rc==SQLITE_DONE);
+            if (total<2 || members.size()!=size_t(total)) return false;
+        }
+        try {
+            for (auto& e:members) {
+                check(e);folders(e.stage,false);folders(e.path,false);
+                bool atDestination=fs::exists(e.path);
+                if (atDestination==fs::exists(e.stage) || (!rollback && !atDestination)) return false;
+                if (fingerprint(atDestination?e.path:e.stage).stamp()!=e.stamp) return false;
+                moved.push_back(atDestination);
+            }
+            if (rollback) for (size_t i=0;i<members.size();++i) if (moved[i]) {
+                auto& e=members[i];
+                move(e.path,e.stage,e.stamp);
+                REQUIRE(!fs::exists(e.path) && fingerprint(e.stage).stamp()==e.stamp);
+            }
+        } catch (...) {return false;}
+        store.sql("BEGIN IMMEDIATE");
+        try {
+            for (auto& e:members) record(e,rollback?L"Group returned to staging":L"Retained",rollback,true);
+            Query clear(store.db,"DELETE FROM entering_group WHERE operation=?");
+            sqlite3_bind_int(clear.q,1,operation);
+            REQUIRE(sqlite3_step(clear.q)==SQLITE_DONE);
+            store.sql("COMMIT");
+        } catch (...) {sqlite3_exec(store.db,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
+        return true;
+    }
+    bool recoverGroups() {
+        if (dry) return false;
+        std::vector<int> operations;
+        Query rows(store.db,"SELECT DISTINCT operation FROM entering_group");
+        int rc;
+        while ((rc=sqlite3_step(rows.q))==SQLITE_ROW) operations.push_back(sqlite3_column_int(rows.q,0));
+        REQUIRE(rc==SQLITE_DONE);
+        bool complete=true;
+        for (int id:operations) if (!settle(id,true)) complete=false;
+        return complete;
+    }
+#ifdef MOP_RETENTION_TEST
+    bool interruptGroup=false;
+#endif
     bool enter(const Plan& p) {
         if (dry || !p.approved || p.sources.empty()) return false;
         std::vector<Entry> entries;
@@ -222,7 +316,22 @@ struct Journal {
                 REQUIRE(p.confidence>=85 && p.confidence<=100 && (p.confidence>=99 || (p.individual && p.sources.size()==1)));
             if (p.primary==Encoded || p.primary==Existing) {
                 REQUIRE(!p.required.empty() && ((p.primary==Encoded)==!p.produced.empty()));
+                if (p.primary==Encoded) REQUIRE(p.receipt==p.binding());
                 if (p.sources.size()>1) REQUIRE(p.individual);
+                for (auto& s:p.sources) {
+                    REQUIRE(s.type==p.sources.front().type);
+                    if (s.type!=L"TV") continue;
+                    auto staged=parseTitle(s.stage),original=parseTitle(s.original);
+                    REQUIRE(!staged.ambiguous && !original.ambiguous && staged.season>=0 &&
+                        original.season==staged.season && original.episodes==staged.episodes);
+                    std::set<Text> expected;
+                    for (int number:staged.episodes) {
+                        REQUIRE(number>0);
+                        expected.insert(Text(L"E")+(number<10?L"0":L"")+std::to_wstring(number));
+                    }
+                    REQUIRE(expected==p.required);
+                }
+                proof+=L"\nEdition "+p.edition;
                 auto missing=p.required;
                 std::set<Text> files;
                 for (auto& output:p.produced) {
@@ -295,9 +404,17 @@ struct Journal {
             }
         } catch (...) {return false;}
         // Journal every contributor before the first rename.
+        const int operation=entries.front().id;
+        const bool group=entries.size()>1;
         store.sql("BEGIN IMMEDIATE");
         try {
             for (auto& e:entries) {
+                if (group) {
+                    Query member(store.db,"INSERT INTO entering_group VALUES(?,?,?)");
+                    sqlite3_bind_int(member.q,1,operation);sqlite3_bind_int(member.q,2,e.id);
+                    sqlite3_bind_int(member.q,3,int(entries.size()));
+                    REQUIRE(sqlite3_step(member.q)==SQLITE_DONE);
+                }
                 Query q(store.db,"INSERT INTO quarantine(id,reason,reasons,origin,stage,path,stamp,state,target,evidence,policy)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,?)");
                 sqlite3_bind_int(q.q,1,e.id);
@@ -311,9 +428,14 @@ struct Journal {
         try {
             for (auto& e:entries) {
                 move(e.stage,e.path,e.stamp);
-                REQUIRE(reconcile(e));
+#ifdef MOP_RETENTION_TEST
+                if (group && interruptGroup) return false;
+#endif
+                if (!group) REQUIRE(reconcile(e));
             }
+            if (group) REQUIRE(settle(operation,false));
         } catch (...) {
+            if (group) {settle(operation,true);return false;}
             for (auto& e:entries) {
                 auto rows=list(e.id);
                 if (!rows.empty() && rows.front().state==L"Entering") reconcile(e);

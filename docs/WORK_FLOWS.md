@@ -244,7 +244,7 @@ The live queue shows the North Pier job in progress, an independently approved m
 
 1. Follow the Phase 14 walkthrough through verification. Select **Quarantine** on the verified movie. Cancel first to check that the original stays in Movie. Confirm to move only that generated file into **Quarantine → Movie → Encoded Originals → LAB**.
 2. Choose **Review** to see the reason, date, staging and quarantine paths and evidence. Reopen the sandbox and verify that the record persists. Enter Dry Run to verify that review remains available and restore is disabled.
-3. Enable the sandbox and choose **Restore**. Confirm the destination. An occupied name stays untouched. After a conflict, choose **Restore** again to review a separate Alternative folder. The verified output remains in Encode.
+3. Enable the sandbox and choose **Restore**. Confirm the destination. An occupied name stays untouched. After a conflict, choose **Restore** again. **Yes** retries the original location, **No** proposes the Alternative folder and **Cancel** leaves the file in Quarantine. Confirm the selected path before any move. The verified output remains in Encode. If the output is unavailable, the queue shows a pending check and retries while enabled.
 4. Run the quarantine regression test for the other retention classes, TV coverage, multiple contributors, simulated offline shares, partial failures and interrupted restores. These cases use local disposable files. The following product mockup includes future Plex and cleanup controls.
 
 ## Screen 7. Quarantine

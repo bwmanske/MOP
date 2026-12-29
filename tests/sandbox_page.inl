@@ -6,6 +6,7 @@
     Text jobStatus(const sandbox::Job& j) {
         using namespace sandbox;
         if (halted) return L"Stopped · Check storage";
+        if (j.state==AwaitingOutput) return L"Output pending · Retrying";
         auto held=lab->vault.list(j.id);
         if (!held.empty()) return held.front().reason+L" · "+held.front().state;
         switch (j.state) {
@@ -130,12 +131,18 @@
                 L"\n\nStaging: "+e.stage+L"\nQuarantine: "+e.path+L"\n\n"+e.evidence).c_str(),title,MB_OK);
             return;
         }
-        bool alternate=e.state==L"Conflict";
+        bool alternate=false;
+        if (e.state==L"Conflict") {
+            int choice=MessageBoxW(hwnd,L"Restore conflict\n\nYes — Retry the original location\nNo — Use the Alternative folder\nCancel — Leave in Quarantine",
+                title,MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);
+            if (choice!=IDYES && choice!=IDNO) return;
+            alternate=choice==IDNO;
+        }
         auto dest=alternate?q.root/L"Alternative"/fs::path(e.origin).filename():fs::path(e.stage);
         if (!ask(L"Restore this generated original?\n\n"+e.path+L"\n→ "+dest.wstring()+L"\nExisting files will remain untouched.")) return;
         q.armed=false;q.deadline=0;
         q.event(q.restoreOriginal(j,alternate)?L"Original restored.":
-            L"Restore pending. Review the entry. For a conflict, select Restore again for an alternative.");
+            L"Restore pending. Select Restore again to review conflict options.");
     }
     void sandboxCommand(int id) {
         if (id==ShowWindowItem) {restore();return;}

@@ -3,6 +3,7 @@
 The three cleanup questions from the requirements review are resolved in sections 11 and 13 of REQUIREMENTS.md. The following items remain deferred.
 
 ## Quality and encoding
+- Monitor concurrent sandbox preflight. One two-job run stopped at the combined preflight assertion. The original diagnostic did not identify the failing condition. The sandbox now serializes the short planning and preset checks, logs review details in tests and still runs encodes concurrently. Three consecutive desktop suite repeats passed. The original cause remains unconfirmed.
 - Investigate intermittent single-episode trim timing before live encoding. During Phase 14 testing, one generated 10 fps encode had a 185 ms first interval. Verification blocked publication. Three unchanged repeats and the final full suite passed. Keep rejecting this gap even when the frame count is correct.
 - Final Plex placement and backup procedures are deferred at the user's request.
 

@@ -71,6 +71,44 @@ void recoveryTests(const Text& dir) {
         auto& first=q.jobs.front();
         REQUIRE(!q.quarantine(first,false) && q.quarantine(first,true));
         REQUIRE(!fs::exists(q.input(first)) && q.vault.held(first.id));
+        // A sharing violation is not evidence of a changed output.
+        Handle lock{CreateFileW(q.target(first).c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr)};
+        REQUIRE(lock.h!=INVALID_HANDLE_VALUE);
+        q.armed=true;q.countdown(100,false);
+        REQUIRE(!q.armed && first.state==AwaitingOutput && q.vault.held(first.id) && !fs::exists(q.input(first)));
+    }
+    {
+        Queue q(dir);
+        auto& first=q.jobs.front();
+        REQUIRE(first.state==Verified && q.vault.held(first.id));
+        auto held=q.vault.list(first.id).at(0);
+        held.target=held.stage;
+        q.vault.folders(held.path,false);
+        q.vault.record(held,L"Restoring");
+        q.vault.move(held.path,held.target,held.stamp);
+        // Stop before the quarantine journal confirms the rename.
+    }
+    {
+        Queue q(dir);
+        auto& first=q.jobs.front();
+        REQUIRE(!q.vault.held(first.id) && first.evidence==q.evidence(first));
+        REQUIRE(q.quarantine(first,true));
+        // Stop after committing the journal, before updating the queue.
+        REQUIRE(q.vault.restore(first.id,true,true,false,true));
+    }
+    {
+        Queue q(dir);
+        auto& first=q.jobs.front();
+        REQUIRE(!q.vault.held(first.id) && first.evidence==q.evidence(first));
+        REQUIRE(q.quarantine(first,true));
+        auto output=q.target(first);
+        auto missing=output.parent_path()/L"held.mp4";
+        q.tree.destination(missing);
+        REQUIRE(MoveFileW(output.c_str(),missing.c_str()));
+        REQUIRE(!q.checkOutput(first) && first.state==AwaitingOutput && q.vault.held(first.id));
+        REQUIRE(MoveFileW(missing.c_str(),output.c_str()));
+        q.nextOutputCheck=0;q.tick();
+        REQUIRE(first.state==Verified && q.vault.held(first.id));
         REQUIRE(q.restoreOriginal(first,false) && q.quarantine(first,true));
         std::ofstream(q.target(first),std::ios::app|std::ios::binary)<<"invalid";
         q.armed=true;q.countdown(100,false);
@@ -101,17 +139,19 @@ struct Screen {
         }
         throw std::runtime_error("Missing sandbox window control "+std::to_string(control));
     }
+    void answer(int control,int choice) {
+        auto prompt=find(L"#32770",control);
+        REQUIRE(GetDlgItem(prompt,choice) && PostMessageW(prompt,WM_COMMAND,choice,0));
+        for (int i=0;i<200 && IsWindow(prompt);++i) Sleep(20);
+        REQUIRE(!IsWindow(prompt));
+    }
     void click(int id,bool confirm=false) {
         window=find(L"MOP.Sandbox",id);
         REQUIRE(PostMessageW(window,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),LPARAM(GetDlgItem(window,id))));
-        if (confirm) {
-            auto prompt=find(L"#32770",1001);
-            REQUIRE(GetDlgItem(prompt,IDYES) && PostMessageW(prompt,WM_COMMAND,IDYES,0));
-            for (int i=0;i<200 && IsWindow(prompt);++i) Sleep(20);
-            REQUIRE(!IsWindow(prompt));
-        }
+        if (confirm) answer(1001,IDYES);
     }
     void exercise() {
+        auto started=GetTickCount64();
         STARTUPINFOW si{sizeof(si)};
         auto cmd=quote(executable().wstring())+L" --test-window";
         REQUIRE(CreateProcessW(nullptr,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&process));
@@ -130,8 +170,41 @@ struct Screen {
         click(760,true);
         find(L"MOP.Sandbox",770);
         REQUIRE(!GetDlgItem(window,740));
-        click(770,true);
+        FixtureTree tree(fs::current_path());
+        fs::path root;
+        auto prefix=L"Screen-"+std::to_wstring(process.dwProcessId)+L"-";
+        for (auto& d:fs::directory_iterator(fs::current_path())) {
+            auto name=d.path().filename().wstring();
+            if (name.rfind(prefix,0)!=0) continue;
+            auto tick=std::stoull(name.substr(prefix.size()));
+            if (tick<started || tick>GetTickCount64()) continue;
+            REQUIRE(root.empty() && name==prefix+std::to_wstring(tick));
+            root=d.path();
+        }
+        REQUIRE(!root.empty());
+        tree.reopen(root);tree.reopen(root/L"Movie");
+        auto path=root/L"Movie"/L"Harbor 1.mkv";
+        auto conflict=[&] {
+            tree.destination(path);
+            Handle temporary{CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,
+                FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr)};
+            REQUIRE(temporary.h!=INVALID_HANDLE_VALUE);
+            click(770,true);
+            SendMessageW(window,WM_NULL,0,0);
+            REQUIRE(GetDlgItem(window,770));
+            click(770);answer(IDCANCEL,IDCANCEL);
+            REQUIRE(GetDlgItem(window,770));
+        };
+        conflict();
+        click(770);answer(IDCANCEL,IDYES);answer(1001,IDYES);
         find(L"MOP.Sandbox",740);
+        REQUIRE(fs::exists(path));
+        click(760,true);
+        find(L"MOP.Sandbox",770);
+        conflict();
+        click(770);answer(IDCANCEL,IDNO);answer(1001,IDYES);
+        find(L"MOP.Sandbox",740);
+        REQUIRE(!fs::exists(path) && fs::exists(root/L"Alternative"/path.filename()));
         click(700);
         Sleep(300);
         REQUIRE(!GetDlgItem(window,702));

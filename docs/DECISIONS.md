@@ -417,3 +417,7 @@ The user approved six corrections before merge. Preserve individual pauses indep
 ## Phase 15 authorization
 
 The user approved the Phase 14 merge and authorized Phase 15 on a new branch from main. Use the roadmap's disposable-file scope for quarantine and restoration. Phase 16 requires separate explicit authorization. No live media, real shares, Plex delivery or permanent cleanup is authorized.
+
+### Phase 15 corrective review
+
+The user approved six corrections on the existing branch. Validate the complete episode set, recover interrupted groups together, defer when output checks are unavailable, bind verification to the specific contributors and replacement, reconcile restored input evidence across restarts and allow a choice after a restore conflict. Repeat synthetic tests, both safety audits and the pre-merge review. Keep Phase 16 on hold.

@@ -1,6 +1,29 @@
 #include "sandbox_queue.h"
 using namespace sandbox;
 using namespace sandbox::retention;
+namespace sandbox::retention {
+struct MediaVerifier {
+    static void verify(Lab& lab,Plan& plan,const fs::path& output,bool episode) {
+        REQUIRE(plan.produced.empty() && plan.sources.size()==(episode?1u:2u));
+        for (auto& source:plan.sources) REQUIRE(fingerprint(source.stage).stamp()==source.stamp);
+        auto file=fingerprint(output);
+        auto clip=probeVideo(file,lab.settings,{});
+        REQUIRE(clip.videos==1 && clip.codec==L"h264" && clip.quality.width==320 && clip.quality.height==180 &&
+            clip.sound.size()==1 && clip.sound.front().channels==2 && clip.sound.front().codec==L"aac" &&
+            clip.captions.empty() && std::abs(clip.duration-1000)<100);
+        lab.ff(L"-i "+arg(output)+L" -map 0:v -map 0:a -f null -");
+        REQUIRE(decodedIssue(lab.decode(file,false),1000,0).empty() && stereoTone(lab,file,400,1));
+        auto pixels=lab.grid(file);
+        REQUIRE(pixels.size()==10*192);
+        for (size_t i=0;i<pixels.size();++i)
+            REQUIRE(std::abs(int(static_cast<unsigned char>(pixels[i]))-(i%192<64?235:128))<=4);
+        REQUIRE(currentVideo(file));
+        for (auto& source:plan.sources) REQUIRE(fingerprint(source.stage).stamp()==source.stamp);
+        plan.produced.push_back({episode?L"E02":L"Film",output,file.digest});
+        plan.certify();
+    }
+};
+}
 namespace {
 Text writeSample(Queue& q,const fs::path& path,const std::string& data) {
     q.vault.folders(path,true);
@@ -19,15 +42,30 @@ Original sample(Queue& q,int id,Text type,Text drive,Text name) {
     if (type==L"Unidentified") stage=original;
     return {id,type,drive,original,stage,writeSample(q,stage,"disposable input "+std::to_string(id))};
 }
-void episodes(Queue& q) {
+Original generate(Queue& q,Lab& lab,int id,Text type,Text drive,Text name,Text video,Text sound) {
+    auto original=q.root/L"Source"/drive/L"Incoming"/name;
+    auto stage=q.root/type;
+    if (type==L"TV") stage/=L"North Pier (2020)/Season 01";
+    stage/=name;
+    q.vault.folders(stage,true);
+    q.tree.destination(stage);
+    lab.ff(L"-f lavfi -i "+quote(video)+L" -f lavfi -i "+quote(sound)+
+        L" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -ac 2 -c:a pcm_s16le "+arg(stage));
+    return {id,type,drive,original,stage,fingerprint(stage).stamp()};
+}
+void episodes(Queue& q,Lab& lab) {
     auto& v=q.vault;
-    auto tv=sample(q,1,L"TV",L"C",L"S01e01e02e03.mkv");
+    auto tv=generate(q,lab,1,L"TV",L"C",L"S01e01e02e03.mkv",
+        L"color=black:s=320x180:r=10:d=3,drawbox=c=white:t=fill:enable='between(t,1,1.99)'",
+        L"aevalsrc=0.12*sin(2*PI*if(between(t\\,1\\,2)\\,400\\,800)*t):s=48000:d=3");
     auto output=q.root/L"Encode/TV/North Pier (2020)/Season 01/S01e02-Second.mp4";
-    writeSample(q,output,"verified synthetic second episode");
+    v.folders(output,true);q.tree.destination(output);
+    lab.ff(L"-i "+arg(tv.stage)+L" -ss 1 -t 1 -c:v libx264 -preset ultrafast -c:a aac "+arg(output));
     Plan p;
     p.detail=L"North Pier (2020) Season 01";p.approved=true;
     p.sources={tv};p.required={L"E01",L"E02",L"E03"};
-    p.produced={{L"E02",output,fingerprint(output).digest}};
+    p.edition=L"North Pier (2020) S01";
+    MediaVerifier::verify(lab,p,output,true);
     p.disk={true,{{L"E01",L"Pier-1"},{L"E03",L"Pier-3"}}};
     REQUIRE(!v.enter(p));
     p.server=p.disk;p.server.complete=false;
@@ -64,22 +102,46 @@ void episodes(Queue& q) {
     p.primary=p.reasons=Existing;p.approved=false;
     REQUIRE(!v.enter(p));
     p.approved=true;
+    auto wrong=p;
+    wrong.required.erase(L"E03");
+    REQUIRE(!v.enter(wrong));
+    wrong=p;wrong.required.insert(L"E04");
+    wrong.server.copies.emplace(L"E04",L"Pier-4");wrong.disk=wrong.server;
+    REQUIRE(!v.enter(wrong));
     REQUIRE(v.enter(p) && v.list(1).at(0).policy==L"Indefinite");
 }
-void contributors(Queue& q) {
+void contributors(Queue& q,Lab& lab,bool interrupt=false) {
     auto& v=q.vault;
-    auto a=sample(q,2,L"Movie",L"A",L"Film.mkv");
-    auto b=sample(q,3,L"Movie",L"B",L"Donor.mkv");
+    auto a=generate(q,lab,2,L"Movie",L"A",L"Film.mkv",L"color=white:s=320x180:r=10:d=1",L"sine=frequency=800:sample_rate=48000:duration=1");
+    auto b=generate(q,lab,3,L"Movie",L"B",L"Donor.mkv",L"color=white:s=320x180:r=10:d=1",L"sine=frequency=400:sample_rate=48000:duration=1");
     auto output=q.root/L"Encode/Movie/Film (2020).mp4";
-    writeSample(q,output,"combined result");
+    v.folders(output,true);q.tree.destination(output);
+    lab.ff(L"-i "+arg(a.stage)+L" -i "+arg(b.stage)+L" -map 0:v -map 1:a -c:v copy -c:a aac "+arg(output));
     Plan p;
     p.approved=true;p.detail=L"Approved matching editions";p.sources={a,b};
-    p.required={L"Film"};p.produced={{L"Film",output,fingerprint(output).digest}};
+    p.required={L"Film"};p.edition=L"Film (2020) Theatrical";p.individual=true;
+    p.produced={{L"Film",output,fingerprint(output).digest}};
+    REQUIRE(!v.enter(p));
+    p.produced.clear();
+    MediaVerifier::verify(lab,p,output,false);
+    auto wrong=p;wrong.edition=L"Extended";
+    REQUIRE(!v.enter(wrong));
+    wrong=p;wrong.sources.pop_back();
+    REQUIRE(!v.enter(wrong));
+    wrong=p;wrong.sources[1].id=9;
+    REQUIRE(!v.enter(wrong));
+    p.individual=false;
     REQUIRE(!v.enter(p));
     p.individual=true;
     p.sources[1].stamp=L"wrong";
     REQUIRE(!v.enter(p) && fs::exists(a.stage) && fs::exists(b.stage));
     p.sources[1]=b;
+    if (interrupt) {
+        v.interruptGroup=true;
+        REQUIRE(!v.enter(p) && v.grouped(2) && v.grouped(3));
+        REQUIRE(!fs::exists(a.stage) && fs::exists(b.stage) && !v.restore(2,true));
+        return;
+    }
     // Deny the second rename after the first succeeds. Roll back its sibling.
     {
         Handle lock{CreateFileW(b.stage.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr)};
@@ -129,10 +191,39 @@ void review(Queue& q) {
 int wmain(int argc,wchar_t**) try {
     REQUIRE(argc==1);
     auto dir=L"Retention-"+std::to_wstring(GetTickCount64());
+    wchar_t hb[]=HB_EXE,ff[]=FF_EXE,probe[]=PROBE_EXE;
+    wchar_t* args[]{nullptr,hb,ff,probe};
+    Lab lab(args);
+    Text interrupted=dir+L"-group";
+    {
+        Queue q(interrupted);
+        q.mode(false);
+        contributors(q,lab,true);
+        q.mode(true);
+    }
+    {
+        Queue q(interrupted);
+        REQUIRE(q.dry && q.vault.grouped(2) && q.vault.grouped(3) && !fs::exists(q.stage/L"Film.mkv"));
+    }
+    {
+        Queue q(interrupted);
+        q.mode(false);
+        REQUIRE(q.vault.list().empty() && fs::exists(q.stage/L"Film.mkv") && fs::exists(q.stage/L"Donor.mkv"));
+    }
+    {
+        Queue q(dir+L"-conflict");
+        q.mode(false);contributors(q,lab,true);
+        writeSample(q,q.stage/L"Film.mkv","conflict");
+    }
+    {
+        Queue q(dir+L"-conflict");
+        REQUIRE(q.vault.grouped(2) && q.vault.grouped(3) && !q.vault.restore(3,true));
+        REQUIRE(fs::file_size(q.stage/L"Film.mkv")==8);
+    }
     {
         Queue q(dir);
         q.mode(false);
-        episodes(q);contributors(q);review(q);
+        episodes(q,lab);contributors(q,lab);review(q);
     }
     {
         Queue q(dir);
