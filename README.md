@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–13 are approved and merged. See the [project roadmap](docs/ROADMAP.md) for completed milestones and proposed remaining phases. Phase 14 is in progress in a separate desktop sandbox. Phase 15 awaits explicit approval.
+Phases 1–14 are approved and merged. See the [project roadmap](docs/ROADMAP.md) for completed milestones and proposed remaining phases. Phase 15 adds isolated quarantine and restoration. Phase 16 awaits explicit approval.
 
 Phase 12 extended isolated tests to multiple soundtracks, subtitle defaults and variable frame rates. Phase 11 added isolated synthetic processing tests. Phase 10 added read-only validation of preset exports, streams, timestamps, proposed cuts and free space. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 tested MOP against isolated copies of representative media. Phase 9 adds a persistent Dry Run queue for reviewing proposed encodes, tracks, output names and preflight issues. Live encoding and quarantine are deferred. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
@@ -110,6 +110,18 @@ Use only isolated fixtures. **Live mode can move originals.** In **Library → C
 Configure FFprobe and FFmpeg for staging checks. MOP checks for associated temporary downloads and samples the video and audio before moving the original. A locked file waits. A missing partial restarts within the retry budget. A changed destination folder requires review.
 
 Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
+
+## Review Phase 15
+
+Use a fresh private local build folder and the Phase 14 prerequisites. Follow the [quarantine walkthrough](docs/WORK_FLOWS.md#phase-15-sandbox-review). Only generated desktop movies and disposable test fixtures are supported.
+
+```powershell
+$build = Join-Path $env:TEMP "MOP-Phase15"
+cmake -S . -B $build -A x64 -DMOP_SYNTHETIC_PROCESSING=ON
+cmake --build $build --config Release
+ctest --test-dir $build -C Release --output-on-failure
+& "$build\Release\MOPSandbox.exe"
+```
 
 ## Review Phase 14
 

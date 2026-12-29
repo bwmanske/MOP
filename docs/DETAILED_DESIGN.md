@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
+**Phase**  Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -325,6 +325,14 @@ Target H.264 Level 4.1 and reduce 4K to 1080p. Check the actual preset and effec
 **Delivery.** Validate playability, expected edited duration, resolution, selected streams, embedded fields and encoder results. Hold verified outputs under Encode Destination in TV or Movie. Final transfer remains separate. No automatic delivery to Plex is proposed. If verification fails, preserve or restore the staging source and continue unaffected jobs.
 
 ## 8. Quarantine and deletion decisions
+
+### Phase 15 sandbox
+
+The test build stores quarantine entries and a separate activity history in the sandbox SQLite database. Each source has its own identity, content hash, original and staging locations, destination, reasons, policy and verified evidence. The generated desktop movie originates in staging. Its source label is LAB. Only the test harness supplies simulated inventory snapshots and multiple contributors.
+
+Check the complete expected set before moving any input. Pin output files during entry and verify their recorded digests. For skipped episodes require one satisfactory matching copy per episode in each complete inventory. Journal all contributing paths before the first same-volume rename. Move only the checked file handle without replacement. On an entry failure attempt to return moved inputs to staging. Reconcile pending renames by identity and content before changing records. Preserve ambiguous cases for review. Keep offline and conflicting rows, retry on request and log confirmed restorations separately. There is no permanent deletion command. Cross-volume and live network validation remain deferred.
+
+### Production policy
 
 For identified media, use `<Type>\<Reason>\<SourceID>` below the quarantine root, followed by the series and season for TV. Use `Unidentified\<SourceID>` for unknown media types. The source identifier refers to the original drive or share even after staging. Use a stable local label that does not expose a server address. Keep the original source path and pre-quarantine path distinct. Failed processing returns the input to its staging location.
 

@@ -413,3 +413,7 @@ The implementation uses a second build of the Windows shell with generated movie
 ### Phase 14 corrective review
 
 The user approved six corrections before merge. Preserve individual pauses independently across restart, supervise probes alongside the other tools, distinguish verification failures from storage waits, revoke execution even if the Dry Run checkpoint fails, recheck the combined reservation during concurrent work and preserve every error in each notification batch. Repeat synthetic tests and both safety audits. Phase 15 remains on hold.
+
+## Phase 15 authorization
+
+The user approved the Phase 14 merge and authorized Phase 15 on a new branch from main. Use the roadmap's disposable-file scope for quarantine and restoration. Phase 16 requires separate explicit authorization. No live media, real shares, Plex delivery or permanent cleanup is authorized.

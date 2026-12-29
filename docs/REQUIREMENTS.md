@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
+Status: Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.
 
 Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations. Phase 6 covers movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
@@ -456,6 +456,8 @@ When non-English audio must be selected:
 
 ## 11. Quarantine
 
+**Phase 15 scope.** Exercise retention and restoration on disposable local files. Use simulated inventories and offline destinations. Keep permanent deletion, Plex delivery, automatic cleanup and real media outside this phase. The following production requirements continue to govern later work.
+
 ### Organization
 
 - Separate movies and TV under `Quarantine Destination\Movie` and `Quarantine Destination\TV`. Within each, group files by reason, including `Duplicates`, `Unplayable`, `Existing in Plex` and `Encoded Originals`.
@@ -586,4 +588,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–13 were approved and merged. Phase 14 is authorized. Wait for explicit authorization before Phase 15.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–14 were approved and merged. Phase 15 is authorized. Wait for explicit authorization before Phase 16.

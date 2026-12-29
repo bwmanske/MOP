@@ -6,6 +6,8 @@
     Text jobStatus(const sandbox::Job& j) {
         using namespace sandbox;
         if (halted) return L"Stopped · Check storage";
+        auto held=lab->vault.list(j.id);
+        if (!held.empty()) return held.front().reason+L" · "+held.front().state;
         switch (j.state) {
         case Preparing: return L"Generating sample and checking preset";
         case sandbox::Review: return L"Awaiting fresh approval";
@@ -41,6 +43,7 @@
         }
         for (size_t i=0;i<q.jobs.size();++i) {
             auto& job=q.jobs[i];
+            bool retained=q.vault.held(job.id);
             int y=157+int(i)*100;
             box(26,y,w-54,90);
             label(44,y+9,236,job.name(),Bold);
@@ -49,11 +52,14 @@
             if (!q.dry && job.resumable())
                 child(720+int(i),job.state==sandbox::Running?L"Pause job":L"Resume job",job.state==sandbox::Held?w-420:w-197,y+26,130,36);
             if (!job.active()) {
-                if (!q.dry && (job.state==sandbox::Review || job.state==sandbox::Failed) && !job.evidence.empty())
+                if (!q.dry && !retained && (job.state==sandbox::Review || job.state==sandbox::Failed) && !job.evidence.empty())
                     child(710+int(i),L"Approve",w-410,y+26,110,36);
                 if (job.state==sandbox::Verified) child(750+int(i),L"Open folder",w-422,y+26,122,36);
-                else if (i) child(730+int(i),L"Run first",w-285,y+26,110,36);
-                child(740+int(i),L"Remove",w-160,y+26,112,36);
+                else if (i && !retained) child(730+int(i),L"Run first",w-285,y+26,110,36);
+                if (retained || (!q.dry && job.state==sandbox::Verified))
+                    child(760+int(i),retained?L"Review":L"Quarantine",w-290,y+26,120,36);
+                if (!retained) child(740+int(i),L"Remove",w-160,y+26,112,36);
+                else if (!q.dry) child(770+int(i),L"Restore",w-160,y+26,112,36);
             }
         }
         std::error_code ec;
@@ -70,7 +76,7 @@
         }
         box(26,575,w-54,64,q.dry?Tint:Amber);
         label(44,592,w-105,halted?L"Queue stopped. Close and check sandbox storage.":q.notice.empty()?
-            L"Approval applies to one generated source and output. Originals stay in Movie.":q.notice,Bold);
+            L"Quarantine requires a verified output. Restore never overwrites a file.":q.notice,Bold);
         label(26,h-43,w-55,L"Pausing the queue lets active jobs finish. Pausing a job holds its current tool. Interrupted encodes restart from the beginning.",Body,Muted);
     }
     void sandboxTick() {
@@ -80,7 +86,7 @@
             q.tick();
             SetThreadExecutionState(q.workers.empty()?ES_CONTINUOUS:ES_CONTINUOUS|ES_SYSTEM_REQUIRED);
             if (q.complete() && !finished && !q.simulated)
-                q.event(L"Queue finished. All outputs verified and all staged sources retained.");
+                q.event(L"Queue finished. All outputs verified and all originals protected.");
             finished=q.complete();
             if (seen!=q.notices) {
                 seen=q.notices;
@@ -108,6 +114,29 @@
         refresh();
         warn(L"Queue stopped. Check private workspace permissions and free space before reopening.");
     }
+    void retentionCommand(sandbox::Job& j,bool restore) {
+        auto& q=*lab;
+        auto rows=q.vault.list(j.id);
+        if (rows.empty()) {
+            if (restore || q.dry || j.state!=sandbox::Verified) return;
+            if (!ask(L"Move this generated original into Movie / Encoded Originals / LAB?\n\n"+
+                     q.input(j).wstring()+L"\nVerified output: "+q.target(j).wstring()+L"\nNo files will be deleted.")) return;
+            q.event(q.quarantine(j,true)?L"Original protected in Quarantine.":L"Move blocked. Review the source and verified output.");
+            return;
+        }
+        auto& e=rows.front();
+        if (!restore || q.dry) {
+            MessageBoxW(hwnd,(e.reasons+L" · "+e.date+L" UTC\n"+e.state+L" · "+e.policy+
+                L"\n\nStaging: "+e.stage+L"\nQuarantine: "+e.path+L"\n\n"+e.evidence).c_str(),title,MB_OK);
+            return;
+        }
+        bool alternate=e.state==L"Conflict";
+        auto dest=alternate?q.root/L"Alternative"/fs::path(e.origin).filename():fs::path(e.stage);
+        if (!ask(L"Restore this generated original?\n\n"+e.path+L"\n→ "+dest.wstring()+L"\nExisting files will remain untouched.")) return;
+        q.armed=false;q.deadline=0;
+        q.event(q.restoreOriginal(j,alternate)?L"Original restored.":
+            L"Restore pending. Review the entry. For a conflict, select Restore again for an alternative.");
+    }
     void sandboxCommand(int id) {
         if (id==ShowWindowItem) {restore();return;}
         if (id==Quit) {PostMessageW(hwnd,WM_CLOSE,0,0);return;}
@@ -126,15 +155,16 @@
             else if (id==704) {q.notify=!q.notify;q.save();}
             else if (id==705) {q.tray=!q.tray;saved.values[L"tray"]=q.tray?L"1":L"0";q.save();}
             else if (id==706 && !q.dry) {q.armed=!q.armed;q.deadline=0;q.simulated=false;}
-            else if (id>=710 && id<=752 && size_t(id%10)<q.jobs.size()) {
+            else if (id>=710 && id<=772 && size_t(id%10)<q.jobs.size()) {
                 size_t i=id%10;
                 auto& j=q.jobs[i];
-                if (id/10==71 && !q.dry && (j.state==sandbox::Review || j.state==sandbox::Failed) && !j.evidence.empty()) {
+                if (id/10==76 || id/10==77) retentionCommand(j,id/10==77);
+                else if (id/10==71 && !q.dry && !q.vault.held(j.id) && (j.state==sandbox::Review || j.state==sandbox::Failed) && !j.evidence.empty()) {
                     if (ask(L"Approve one sandbox encode?\n\n"+q.input(j).wstring()+L"\n→ "+q.target(j).wstring()+
                         L"\n\nQueue720, H.264, English stereo, no subtitles. Allow 128 MiB. The source stays in staging.")) q.approve(j);
                 } else if (id/10==72 && !q.dry && j.resumable()) q.toggle(j);
                 else if (id/10==73 && !j.active()) q.priority(i,false);
-                else if (id/10==74 && !j.active() && ask(L"Remove this queue entry? All files will remain in the sandbox.")) q.priority(i,true);
+                else if (id/10==74 && !j.active() && !q.vault.held(j.id) && ask(L"Remove this queue entry? All files will remain in the sandbox.")) q.priority(i,true);
                 else if (id/10==75 && j.state==sandbox::Verified) ShellExecuteW(hwnd,L"open",q.output.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
             }
             if (!q.complete()) finished=false;

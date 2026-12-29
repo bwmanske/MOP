@@ -68,6 +68,13 @@ void recoveryTests(const Text& dir) {
         q.tick();
         waitFor(q,[&]{return q.workers.empty();});
         REQUIRE(q.complete());
+        auto& first=q.jobs.front();
+        REQUIRE(!q.quarantine(first,false) && q.quarantine(first,true));
+        REQUIRE(!fs::exists(q.input(first)) && q.vault.held(first.id));
+        REQUIRE(q.restoreOriginal(first,false) && q.quarantine(first,true));
+        std::ofstream(q.target(first),std::ios::app|std::ios::binary)<<"invalid";
+        q.armed=true;q.countdown(100,false);
+        REQUIRE(!q.armed && first.state==Failed && !q.vault.held(first.id) && fs::exists(q.input(first)));
         q.pendingErrors.clear();
         for (auto& job:q.jobs) q.fail(job,L"Verification failed");
         q.event(L"Later success");
@@ -120,6 +127,11 @@ struct Screen {
         REQUIRE(!GetDlgItem(window,720) && !GetDlgItem(window,710));
         click(701);
         find(L"MOP.Sandbox",750);
+        click(760,true);
+        find(L"MOP.Sandbox",770);
+        REQUIRE(!GetDlgItem(window,740));
+        click(770,true);
+        find(L"MOP.Sandbox",740);
         click(700);
         Sleep(300);
         REQUIRE(!GetDlgItem(window,702));

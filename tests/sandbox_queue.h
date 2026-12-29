@@ -178,6 +178,8 @@ struct Store {
     ~Store(){sqlite3_close(db);}
 };
 
+#include "sandbox_retention.h"
+
 // An old SQLite approval alone cannot restart work. Keep an exclusive handle
 // so revocation needs no new file or SQLite journal on a full volume.
 struct Permit {
@@ -223,6 +225,7 @@ struct Queue {
     Permit permit;
     std::atomic<size_t> reserved{0};
     bool dry=true,paused=false,notify=true,tray=false,armed=false,simulated=false;
+    retention::Journal vault{store,tree,root,dry};
     int limit=1,serial=0;
     ULONGLONG deadline=0;
     Text notice,pendingErrors;
@@ -241,6 +244,7 @@ struct Queue {
         bool fresh=!fs::exists(root);
         if (fresh) tree.ensure(root); else tree.reopen(root);
         store.open(root/L"queue.sqlite",fresh);
+        vault.init();
         auto saved=store.load();
         if (saved.empty()) {REQUIRE(fresh);save();return;}
         std::wistringstream in(saved);
@@ -296,6 +300,10 @@ struct Queue {
     void event(Text message) {notice=pendingErrors.empty()?message:pendingErrors;++notices;}
     void fail(Job& j,Text reason) {
         j.state=Failed;j.issue=reason;armed=false;deadline=0;
+        if (!dry && vault.held(j.id)) {
+            j.issue+=restoreOriginal(j,false)?L" Original returned to staging.":L" Restore pending.";
+            reason=j.issue;
+        }
         if (!pendingErrors.empty()) pendingErrors+=L"  |  ";
         pendingErrors+=j.title()+L" — "+reason;
         event(pendingErrors);save(&j);
@@ -317,6 +325,42 @@ struct Queue {
                 std::to_wstring(fs::last_write_time(path).time_since_epoch().count())+L"/";
         return L"Movie-v1/"+tools+tree.identity(output)+L"/"+tree.identity(stage)+L"/"+
             revision(input(job))+L"/"+revision(preset(job));
+    }
+    bool restoreOriginal(Job& job,bool alternate) {
+        if (dry || !vault.restore(job.id,true,true,alternate,!alternate)) return false;
+        // The rename updates NTFS change time. Rebind only that field after
+        // checking the original identity, digest, preset, tools and directories.
+        if (!alternate) try {
+            auto copy=fingerprint(input(job));
+            auto current=evidence(job);
+            auto prefix=copy.stamp()+L"/";
+            auto begin=job.evidence.find(prefix);
+            if (begin!=Text::npos) {
+                begin+=prefix.size();
+                auto end=job.evidence.find(L'/',begin);
+                auto expected=job.evidence;
+                expected.replace(begin,end-begin,std::to_wstring(copy.changed));
+                if (expected==current) {job.evidence=current;save(&job);}
+            }
+        } catch (const std::exception&) {event(L"Restored. Review source and preset before reuse.");}
+        return true;
+    }
+    bool quarantine(Job& job,bool approved) {
+        if (dry || !approved || job.state!=Verified || vault.held(job.id)) return false;
+        if (!verified(job)) {fail(job,L"Output changed.");return false;}
+        retention::Plan plan;
+        plan.approved=true;
+        plan.detail=job.name()+L" / 720p / English stereo / Queue720";
+        plan.required.insert(job.name());
+        plan.produced.push_back({job.name(),target(job),job.digest});
+        try {
+            auto path=input(job);
+            auto copy=fingerprint(path);
+            if (job.evidence!=evidence(job)) return false;
+            plan.sources.push_back({job.id,L"Movie",L"LAB",path,path,copy.stamp()});
+        } catch (...) {return false;}
+        armed=false;deadline=0;
+        return vault.enter(plan);
     }
     void checkReserved() const {
         if (!capacity(reserved.load())) throw SpaceWait();
@@ -492,7 +536,10 @@ struct Queue {
     void priority(size_t index,bool remove) {
         auto& j=jobs.at(index);
         REQUIRE(!j.active() && j.state!=Publishing);
-        if (remove) jobs.erase(jobs.begin()+index);
+        if (remove) {
+            REQUIRE(!vault.held(j.id));
+            jobs.erase(jobs.begin()+index);
+        }
         else std::rotate(jobs.begin(),jobs.begin()+index,jobs.begin()+index+1);
         armed=false;deadline=0;save();
     }

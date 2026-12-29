@@ -240,6 +240,13 @@ The live queue shows the North Pier job in progress, an independently approved m
 
 **The handoff is deliberate.** MOP holds verified outputs in Encode Destination. Final placement into Plex is a separate step. A successful encode alone cannot trigger permanent removal of its source.
 
+## Phase 15 sandbox review
+
+1. Follow the Phase 14 walkthrough through verification. Select **Quarantine** on the verified movie. Cancel first to check that the original stays in Movie. Confirm to move only that generated file into **Quarantine → Movie → Encoded Originals → LAB**.
+2. Choose **Review** to see the reason, date, staging and quarantine paths and evidence. Reopen the sandbox and verify that the record persists. Enter Dry Run to verify that review remains available and restore is disabled.
+3. Enable the sandbox and choose **Restore**. Confirm the destination. An occupied name stays untouched. After a conflict, choose **Restore** again to review a separate Alternative folder. The verified output remains in Encode.
+4. Run the quarantine regression test for the other retention classes, TV coverage, multiple contributors, simulated offline shares, partial failures and interrupted restores. These cases use local disposable files. The following product mockup includes future Plex and cleanup controls.
+
 ## Screen 7. Quarantine
 
 North Pier has now been encoded. The original is protected under **TV → Encoded Originals → Source A**. The new episode is visible at its final location on disk, but Plex has not yet confirmed that version.
@@ -286,4 +293,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–13 are approved and merged. Phase 14 is authorized for the isolated desktop queue. Phase 15 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.

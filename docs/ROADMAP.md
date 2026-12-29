@@ -1,8 +1,8 @@
 # MOP project roadmap
 
-**Phases 1–13 are approved and merged into `main`. Phase 14 is in progress on `feature/phase-14`.** Phase 15 and later phases remain proposals. Each phase needs separate approval before work begins.
+**Phases 1–14 are approved and merged into `main`. Phase 15 is in progress on `feature/phase-15`.** Phase 16 and later phases remain proposals. Each phase needs separate approval before work begins.
 
-The desktop application can scan, compare and review media, perform explicitly approved staging moves, and preview encoding jobs in Dry Run. The opt-in [desktop sandbox](WORK_FLOWS.md#phase-14-desktop-sandbox) processes generated samples only. Production encoding, quarantine and production use remain pending.
+The desktop application can scan, compare and review media, perform explicitly approved staging moves, and preview encoding jobs in Dry Run. The opt-in desktop sandbox can [encode generated movies](WORK_FLOWS.md#phase-14-desktop-sandbox) and [quarantine and restore their originals](WORK_FLOWS.md#phase-15-sandbox-review). Production encoding and quarantine remain pending.
 
 ## Completed phases
 
@@ -23,6 +23,7 @@ The phase numbers link to the original [decision history](DECISIONS.md). Complet
 | [11](DECISIONS.md#phase-11-authorization) | Synthetic processing | Isolated HandBrake and FFmpeg tests for encoding, remuxing, pass-through, episode splits, editions, metadata and output verification. |
 | [12](DECISIONS.md#phase-12-authorization) | Track selection and timing | Generated multi-audio, anime, external subtitle and variable frame rate cases. Verified cue order, track origin, default and accessibility flags, and rejection of shifted subtitles before encoding. |
 | [13](DECISIONS.md#phase-13-authorization) | Expanded synthetic verification | Tested SD through 4K, surround and stereo, timed text, short fades, single and three-episode sources and combining matching editions. Held altered scenes, drift and uncertain trims for review. |
+| [14](DECISIONS.md#phase-14-authorization) | Isolated desktop queue | Exercised explicit job approval, supervised encoding, verification, pause, restart, capacity checks, notifications and simulated shutdown. |
 
 ## Current and proposed phases
 
@@ -30,8 +31,7 @@ The order below follows the [detailed design](DETAILED_DESIGN.md) and [open vali
 
 | Phase | Proposed work | Evidence needed to finish |
 | --- | --- | --- |
-| [14](DECISIONS.md#phase-14-authorization) | **In progress. Connect the desktop queue to processing in a sandbox.** Use disposable media and simulated services. Add fresh job approval, capacity checks, pause, restart, progress, notifications and safe shutdown handling. | Complete an approved job into an isolated Encode Destination. Recover from interruption, full storage and failed verification without losing the staged input. Dry Run cannot start an encode. |
-| 15 | **Quarantine and restoration.** Exercise reason-specific retention, multi-episode coverage, combined sources, restore conflicts and failed jobs on disposable files. | Protect every contributing original until all required outputs are verified. Confirm skipped episodes against both inventories. Demonstrate restoration and safe recovery when a share is offline. |
+| [15](DECISIONS.md#phase-15-authorization) | **In progress. Quarantine and restoration.** Exercise reason-specific retention, multi-episode coverage, combined sources, restore conflicts and failed jobs on disposable files. | Protect every contributing original until all required outputs are verified. Confirm skipped episodes against both inventories. Demonstrate restoration and safe recovery when a share is offline. |
 | 16 | **Plex verification and cleanup.** Simulate external placement, grouped refreshes, replacement detection, source cleanup and download exclusions. Test destructive operations only on disposable fixtures. | Require evidence for the specific new file on disk and in Plex before automatic removal of eligible Encoded Originals. Stale records, incomplete downloads and inaccessible paths must block affected cleanup. |
 | 17 | **Complete workflow and integration checks.** Review coverage of naming, approval screens, monitoring, service failures, optional OpenRouter limits and activity history. Exercise an isolated SMB share and test Plex server with separate permission. | Verify path mapping, permissions, quotas, disconnect recovery, refresh behavior and approval boundaries. Measure LAN throughput and agree on a minimum. Record any remaining requirements gaps. |
 | 18 | **Independent acceptance on private copies.** With separate permission, test personal preset exports, independently labeled media, real dialogue, playback and provider responses. Keep calibration cases separate. | Meet the accuracy targets below, review cut points and recommendations with a person, and issue a formal report covering failures, fixes and retests. Keep private evidence outside the repository. |
