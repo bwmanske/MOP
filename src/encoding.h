@@ -13,6 +13,7 @@ struct EncodePreview {
     Text checks,external;
     std::vector<StreamInfo> captions;
     StreamInfo sound;
+    int defaultCaption=-1; // Embedded source index. External selections are separate.
     bool encode=false,limit720=false,mkv=false;
     bool intervalKnown=false,estimateIncomplete=false;
     long long startMs=0,endMs=0;

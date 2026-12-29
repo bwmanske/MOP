@@ -466,18 +466,25 @@ void testScanUi(const fs::path& exe) {
         CHECK(controlText(h,432)==film.wstring());
         CHECK(GetDlgItem(h,490) && GetDlgItem(h,491) && GetDlgItem(h,492));
         CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        // The path control can appear before the status on a rebuilt page.
+        auto waitForPending=[&] {
+            for (int i=0;i<250;++i) {
+                if (controlText(h,432)==film.wstring() &&
+                    controlText(h,433).find(L"Pending")!=Text::npos) return;
+                Sleep(20);
+            }
+            throw std::runtime_error("Pending title status did not appear");
+        };
         click(h,443);
         stableControl(h,444);
         CHECK(controlText(h,444).find(L"(1)")!=Text::npos);
         click(h,444);
-        for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
-        CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        waitForPending();
         click(h,445);
         stableControl(h,432);
         CHECK(!GetDlgItem(h,444));
         click(h,420);
-        for (int i=0;i<250 && !GetDlgItem(h,432);++i) Sleep(20);
-        CHECK(controlText(h,433).find(L"Pending")!=Text::npos);
+        waitForPending();
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }

@@ -250,7 +250,8 @@ Clip streamDetails(const std::string& data,long long bytes) {
             stream.forcedDisposition=value(line,"forced")==L"1";
             bool forced=stream.forcedDisposition || has(" forced ");
             bool signs=has(" signs ") || has(" songs ");
-            stream.sdh=has(" sdh ") || has("hearing impaired") || value(line,"hearing_impaired")==L"1";
+            stream.hearingImpairedDisposition=value(line,"hearing_impaired")==L"1";
+            stream.sdh=has(" sdh ") || has("hearing impaired") || stream.hearingImpairedDisposition;
             bool dialogue=has(" dialogue ") || has(" dialog ");
             bool full=has(" full ") || dialogue || stream.sdh;
             bool limited=has("signs only") || has("songs only") || has("only signs") || has("only songs");

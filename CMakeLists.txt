@@ -30,12 +30,14 @@ if(BUILD_TESTING)
     add_test(NAME fixture_isolation COMMAND "${CMAKE_COMMAND}" -E env
       "MOP_TEST_BINARY=$<TARGET_FILE:fixture_tree_tests>"
       powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
-    add_executable(synthetic_processing tests/synthetic_processing.cpp src/output_checks.cpp)
-    target_link_libraries(synthetic_processing PRIVATE storage)
-    target_compile_definitions(synthetic_processing PRIVATE MOP_TEST_ROOT=L"${CMAKE_CURRENT_BINARY_DIR}")
-    add_test(NAME synthetic_processing COMMAND synthetic_processing
-      "${MOP_HANDBRAKE}" "${MOP_FFMPEG}" "${MOP_FFPROBE}")
-    set_tests_properties(synthetic_processing PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    foreach(suite IN ITEMS synthetic_processing synthetic_tracks)
+      add_executable(${suite} tests/${suite}.cpp src/output_checks.cpp)
+      target_link_libraries(${suite} PRIVATE storage)
+      target_compile_definitions(${suite} PRIVATE MOP_TEST_ROOT=L"${CMAKE_CURRENT_BINARY_DIR}")
+      add_test(NAME ${suite} COMMAND ${suite}
+        "${MOP_HANDBRAKE}" "${MOP_FFMPEG}" "${MOP_FFPROBE}")
+      set_tests_properties(${suite} PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+    endforeach()
   endif()
   add_executable(preflight_tests tests/preflight_tests.cpp)
   target_link_libraries(preflight_tests PRIVATE storage)

@@ -186,6 +186,24 @@ The validation results remain simulations. This screen cannot encode, move or qu
 4. Inspect `Verified/TV` for two seven-second episodes from one source. Each has half a second of black at both ends. The first has a gray image and a lower tone. The second has a white image and a higher tone. Toggle subtitles to check “First” or “Second” at about 1.5 seconds.
 5. Deliberately invalid samples remain under `Work`. A failed case reports an error and leaves its work outside `Verified`. The remaining cases continue. Each run uses a new directory and leaves earlier results intact.
 
+### Phase 12 isolated track review
+
+Run the [isolated track tests](../README.md#review-phase-12) and inspect the new run's `Verified/Movie` directory. These short samples use a white image and different tones for each source track. The generated preset mixes the chosen source to stereo.
+
+| Sample | Expected result |
+|---|---|
+| Surround and Quality | Choose normal English 5.1 ahead of stereo, then in a separate test choose the higher bitrate of two stereo tracks. Exclude commentary and descriptions. |
+| Foreign | Choose Japanese over another dub and use external English dialogue from WebVTT. |
+| Variable | Keep the 10 to 20 fps transition and include forced English translations from SRT. |
+| Embedded | Prefer the embedded forced track despite a matching sidecar. |
+| Signs and Quiet | With English anime audio, default to Signs and Songs when available. Otherwise leave all subtitles off. |
+| Original and Fallback | With Japanese anime audio, default to combined dialogue and signs, otherwise full dialogue. |
+| Accessible | Keep SDH dialogue when standard dialogue is missing. |
+| Mixed | Keep embedded Signs and Songs selectable. Only the external English dialogue track should be on by default. |
+| Missing and Shifted | Expect no output for missing, out-of-range, ambiguous or mistimed sidecars. The shifted sample stays inside the video but misses the expected first cue by one second. |
+
+Expect eleven verified movies. The deliberately reversed cues and missing hearing-impaired flag in `Work/Accessible` are negative tests. Neither sample belongs in `Verified`.
+
 ### Future live workflow
 
 The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.
@@ -248,4 +266,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–11 are approved and merged. Phase 12 is authorized. Phase 13 requires separate explicit approval.

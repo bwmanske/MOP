@@ -32,7 +32,7 @@ Text decodedIssue(const DecodedOutput& data,long long durationMs,int episode) {
     return {};
 }
 Text outputIssue(const OutputExpectation& expected,const Clip& clip,const std::map<Text,Text>& tags,
-                 const std::vector<Cue>& cues,bool decoded,bool streamsPreserved) {
+                 const CaptionTiming& timing,bool decoded,bool streamsPreserved) {
     if (!decoded) return L"Full audio/video decode failed";
     if (!expected.encoded && !streamsPreserved) return L"Stream copy changed packet contents";
     if (clip.container!=expected.container || clip.videos!=1 || clip.codec!=L"h264" ||
@@ -50,16 +50,20 @@ Text outputIssue(const OutputExpectation& expected,const Clip& clip,const std::m
     if (!audio.startMs || !clip.videoStartMs || std::abs(*audio.startMs-*clip.videoStartMs)>100 ||
         (!audio.durationMs || std::abs(audio.durationMs-expected.durationMs)>250))
         return L"Check soundtrack timing";
-    if (clip.captions.size()!=size_t(!expected.forcedEnglish.empty()) || cues.size()!=expected.forcedEnglish.size())
+    if (clip.captions.size()!=expected.captions.size() || timing.size()!=expected.captions.size())
         return L"Unexpected subtitle count";
-    if (!clip.captions.empty()) {
-        const auto& sub=clip.captions.front();
-        if (!sub.preferred || !sub.forcedDisposition || sub.language!=L"eng" || sub.codec!=L"subrip")
-            return L"Missing selectable default forced English track";
+    for (size_t track=0;track<clip.captions.size();++track) {
+        const auto& sub=clip.captions[track];
+        const auto& want=expected.captions[track];
+        const auto& cues=timing[track];
+        if (sub.preferred!=want.preferred || sub.forcedDisposition!=want.forced ||
+            sub.hearingImpairedDisposition!=want.hearingImpaired || sub.language!=L"eng" || sub.codec!=L"subrip")
+            return L"Unexpected subtitle format, language or disposition";
+        if (cues.empty() || cues.size()!=want.cues.size()) return L"Unexpected subtitle cue count";
         for (size_t i=0;i<cues.size();++i) {
             if (cues[i].start<0 || cues[i].end<=cues[i].start || cues[i].end>clip.duration ||
-                std::abs(cues[i].start-expected.forcedEnglish[i].start)>100 ||
-                std::abs(cues[i].end-expected.forcedEnglish[i].end)>100)
+                std::abs(cues[i].start-want.cues[i].start)>100 ||
+                std::abs(cues[i].end-want.cues[i].end)>100)
                 return L"Incorrect subtitle timing";
         }
     }

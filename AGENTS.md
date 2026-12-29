@@ -1,6 +1,6 @@
 # Agent guidance — MediaOrganizer
 
-## Current phase: Phase 11 isolated synthetic processing
+## Current phase: Phase 12 synthetic track selection and timing
 
 Before working, read:
 - docs/REQUIREMENTS.md
@@ -9,9 +9,9 @@ Before working, read:
 - docs/DETAILED_DESIGN.md
 - docs/WORK_FLOWS.md
 
-Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval. Work on `feature/phase-11`.
+Phases 1–11 are approved and merged. Phase 12 is authorized. Phase 13 requires separate explicit approval. Work on `feature/phase-12`.
 
-Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 covers encoding plans, track selection, naming, preflight and a persistent Dry Run queue. Phase 10 validates exported HandBrake presets, stream compatibility, subtitle timing, candidate cut points and available space in Dry Run. Phase 11 permits actual processing only inside the opt-in synthetic test executable, with generated inputs and presets in an isolated local build directory. Keep processing out of the desktop application and Dry Run. Live processing and quarantine remain deferred. Never turn preview rows into execution approvals. Plex replacements and source cleanup are out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
+Phase 6 covers movie and TV reconciliation, Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 covers encoding plans, track selection, naming, preflight and a persistent Dry Run queue. Phase 10 validates exported HandBrake presets, stream compatibility, subtitle timing, candidate cut points and available space in Dry Run. Phase 11 permits actual processing only inside the opt-in synthetic test executable, with generated inputs and presets in an isolated local build directory. Phase 12 extends these isolated fixtures to multiple audio streams, external subtitles, anime defaults and variable frame rates. Keep processing out of the desktop application and Dry Run. Live processing and quarantine remain deferred. Never turn preview rows into execution approvals. Plex replacements and source cleanup are out of scope. Use simulated provider responses in tests. Do not send private metadata or credentials to live services during development.
 
 Ask focused questions as needed. Record new user requirements and accepted decisions, resolve open questions as answers arrive, and distinguish proposals/assumptions from confirmed requirements. Later explicit user decisions override earlier proposals. Do not invent missing policy.
 

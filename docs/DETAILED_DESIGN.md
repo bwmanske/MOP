@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval.
+**Phase**  Phases 1–11 are approved and merged. Phase 12 is authorized. Phase 13 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -269,6 +269,14 @@ Keep directory handles open while using the build path and private run directori
 For pass-through and remux, copy packets and write the planned metadata. For SD, UHD and both episodes of a two-episode source, export and import isolated software H.264 Level 4.1 presets. Explicitly clear the obsolete auto-crop flag in generated exports when it conflicts with no-crop mode. Use the preset's first-track selection for the single generated AAC soundtrack. Disable subtitle selection and burning in HandBrake. Mux only the selected episode's shifted forced subtitle packets as a separate MKV track. Verify both default and forced dispositions directly. A title suggesting forced subtitles is insufficient.
 
 Before publication, require successful tool exits, full audio/video decode, expected dimensions, format, track properties, metadata, start offsets within 100 ms and durations within 250 ms. Use packet timing when Matroska omits audio duration. Check copied stream SHA-256 hashes before and after muxing. For these fixed 10 fps fixtures, check the decoded frame count, each timestamp and each frame duration including the last frame. Allow 3 ms of rounding error. Check the first and last five frames for black. The first episode has a gray picture and 400 Hz tone. The second has a white picture and 800 Hz tone. Check luma throughout and count audio zero crossings in five central one-second windows. Compare each cue's text and timing and inspect a solid frame during the cue for burn-in. These checks are specific to the generated fixtures. Recheck source identity and hash. Publish only verified candidates with a non-replacing move inside the run directory. Keep failed work for diagnosis and try the remaining scenarios.
+
+### Phase 12 synthetic track selection and timing
+
+Run a separate opt-in test using the isolated Phase 11 directory and tool controls. Identify soundtracks by distinct generated frequencies. Check the planned absolute stream index, then copy just the selected audio and video into a temporary container. HandBrake receives a single soundtrack and the generated preset controls its encoding. Check AAC, channel count and language before muxing. Restore the selected language when replacing metadata and verify the decoded tone again in the final file.
+
+Keep the planned embedded default separate from the input default flag. Map embedded streams by absolute source index. Add the sidecar as a separate mux input. For non-English anime lacking embedded dialogue, keep embedded Signs and Songs selectable and default only the external English dialogue track. Test embedded preference, selectable external SRT, WebVTT conversion, SDH fallback and the anime rules in section 10. Before creating the selected-stream intermediate, require a known generated sidecar, its original digest, the expected review reason, and both ordered cues. Match each decoded single-line SRT record to its own sequence number, text, start and end and compare with FFprobe packet timing. Allow 100 ms against the known fixture schedule. Repeat on the finished file and check actual default, forced and hearing-impaired dispositions independently of labels. Inspect the white frames for burn-in. Leave missing, ambiguous and out-of-range matches unresolved.
+
+For the six-second variable-rate fixture use three seconds at 10 fps followed by three at 20 fps. The generated preset limits peak frame rate to 20 fps. Check all 90 source and output presentation timestamps against that schedule, including the transition, and verify the end of the last frame. The synthetic timing checks do not establish synchronization on arbitrary production material.
 
 ### Full processing workflow
 

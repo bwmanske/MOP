@@ -130,6 +130,7 @@ bool subtitles(const Proposal& p,const Clip& clip,const PreviewOptions& opt,bool
         if (!plan.subtitles.empty()) plan.subtitles+=L", ";
         plan.subtitles+=describe(*t)+(t->full?L" dialogue":L"")+(t->signs?L" signs/songs":L"")+
             (t->sdh?L" SDH":L"")+(t->forced?L" forced":L"")+(t==primary?L" (default)":L"");
+        if (t==primary) plan.defaultCaption=t->index;
         plan.captions.push_back(*t);
         ++retained;
         if ((t==primary)!=t->preferred) unchanged=false;

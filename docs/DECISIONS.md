@@ -383,3 +383,11 @@ The user approved Phase 10 and its merge into main. Begin Phase 11 on `feature/p
 The user approved encoding, remuxing, pass-through and output verification using isolated synthetic media. Keep live processing and quarantine deferred. Use generated presets and media only. The desktop Dry Run queue retains its existing restrictions.
 
 The user approved all six pre-merge corrections. Check video duration and continuity from decoded frames, verify both episodes by picture and sound, require actual subtitle disposition flags, test standalone and grouped editions, protect every fixture directory and allow multiple jobs to use the same preset name.
+
+## Phase 12 authorization
+
+The user approved Phase 11 and its merge into main. Begin Phase 12 on `feature/phase-12` from main. Phase 13 requires separate explicit authorization.
+
+The user selected multiple audio tracks, external subtitles, anime defaults and variable frame rates for Phase 12. Keep all processing confined to generated test media. Live processing, quarantine and delivery to Plex remain deferred.
+
+The user approved the four Phase 12 review corrections. Bind subtitle text to its ordered cue interval, preserve embedded tracks when adding external dialogue, verify the actual hearing-impaired disposition, and reject unexpected synthetic sidecar timing before encoding. Keep independent final checks.
