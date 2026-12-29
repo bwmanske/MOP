@@ -246,6 +246,13 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
     if (!problem.empty()) std::wcerr<<problem<<std::endl;
     REQUIRE(problem.empty());
     auto gap=evidence;
+    // A stretched first interval can leave the frame count unchanged.
+    for (size_t i=1;i<gap.frames.size();++i) {
+        gap.frames[i].start+=85;
+        gap.frames[i].end+=85;
+    }
+    REQUIRE(decodedIssue(gap,want.durationMs,job.episode,job.brief)==L"Gap or unexpected duration in decoded video");
+    gap=evidence;
     gap.frames[1].start+=50;
     REQUIRE(!decodedIssue(gap,want.durationMs,job.episode,job.brief).empty());
     gap=evidence;gap.frames.back().end-=50;

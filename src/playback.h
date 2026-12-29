@@ -43,6 +43,7 @@ struct Timeline {
     long long remaining() const;
 };
 bool currentVideo(const Copy&);
+Text probeArguments(const Copy&);
 Clip streamDetails(const std::string&,long long bytes);
 Clip probeVideo(const Copy&,const Settings&,const Canceled&);
 Segment decode(const Copy&,const Settings&,long long position,int milliseconds,bool audio,const Canceled&,const Clip* info=nullptr);

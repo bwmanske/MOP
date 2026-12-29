@@ -409,3 +409,7 @@ The user approved correcting five findings on the Phase 13 branch. Test spatial 
 The user approved Phase 13 and its merge into main, then authorized Phase 14 under the roadmap, requirements and detailed design. Use an isolated desktop queue with disposable media and simulated services. Phase 15 requires separate authorization.
 
 The implementation uses a second build of the Windows shell with generated movie inputs and no library, network or production settings workflow. Approval applies only to a generated job. Shutdown is simulated. These sandbox choices do not change the requirements for production processing.
+
+### Phase 14 corrective review
+
+The user approved six corrections before merge. Preserve individual pauses independently across restart, supervise probes alongside the other tools, distinguish verification failures from storage waits, revoke execution even if the Dry Run checkpoint fails, recheck the combined reservation during concurrent work and preserve every error in each notification batch. Repeat synthetic tests and both safety audits. Phase 15 remains on hold.

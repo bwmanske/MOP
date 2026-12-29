@@ -290,6 +290,10 @@ Measure spatial brightness and colour on an 8×8 grid for each generated movie f
 
 ### Phase 14 isolated desktop queue
 
+Restart requires both the saved execution mode and a valid sandbox execution permit. The permit is a private marker in the queue directory. Revoke it before saving Dry Run so a failed SQLite write cannot revive an old approval. On restart without a permit, return pending jobs to review. A permit alone never authorizes a job. Existing queues from builds without permits reopen in Dry Run.
+
+A paused job whose worker was interrupted stays on hold until explicitly resumed, independently of the queue pause. Run input and output probes through the same supervised child process path as the encoder. Check the combined reservation before starting tools, during processing and before publication. Only a confirmed capacity wait may automatically retry an encode. Retain verification and tool failures for review even when storage is low. Group concurrent errors in the desktop notification and keep individual details on the affected rows.
+
 Build a second version of the native shell only when testing and synthetic processing are enabled. Use the Encoding workspace with the shared planner, preflight, generated presets, tool runner and verified output checks. The normal executable retains only its simulated encoding workflow. No real database, settings, staging plans or directory arguments enter this queue.
 
 The sandbox keeps a separate SQLite checkpoint and event history in the build directory. Generate the sample and its preset only after leaving Dry Run. Each generated movie has a unique numeric identifier. Review and approve each job independently. Recheck source and preset hashes, file identity, tool paths and stamps, the destination directory identity and target availability. Pin directories and deny writes to the input and preset during processing. Check the 10 GiB reserve plus a conservative 128 MiB allocation for each concurrent sample. Retry space waits automatically.

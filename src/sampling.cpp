@@ -133,12 +133,15 @@ std::string readCues(const Copy& c,const Settings& s,const Text& external,const 
                       stop,8*1024*1024);
     return currentVideo(c)?data:std::string{};
 }
+Text probeArguments(const Copy& copy) {
+    auto input=inputFor(copy);
+    return L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,pix_fmt,duration,start_time,sample_rate,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
+        L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input;
+}
 Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) {
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
-    auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,pix_fmt,duration,start_time,sample_rate,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
-        L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
+    auto data=capture(probe,probeArguments(copy),stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
 }

@@ -14,6 +14,67 @@ void prepare(Queue& q) {
     REQUIRE(q.jobs.back().state==Review);
 }
 int testDesktop();
+void recoveryTests(const Text& dir) {
+    {
+        Queue q(dir);
+        q.mode(false);
+        prepare(q);prepare(q);
+        for (auto& job:q.jobs) q.approve(job);
+        q.tick();
+        q.toggle(q.jobs.front());
+        REQUIRE(!q.paused && q.jobs.front().state==Stopped);
+    }
+    {
+        Queue q(dir);
+        REQUIRE(!q.paused && q.jobs.front().state==Held);
+        q.tick();
+        REQUIRE(q.jobs[1].state==Running && !q.workers.count(q.jobs.front().id));
+        q.limit=2;
+        q.toggle(q.jobs.front());
+        q.tick();
+        REQUIRE(q.reserved==2 && q.jobs.front().attempts==2);
+        // Enough space for either worker individually, but not for both.
+        q.spaceSlots=1;
+        q.paused=true;
+        for (auto& w:q.workers) w.second->result.wait();
+        q.tick();
+        REQUIRE(q.reserved==0 && q.jobs[0].state==Waiting && q.jobs[1].state==Waiting);
+        q.spaceSlots=2;
+        q.paused=false;
+        q.holdProbes=true;
+        q.tick();
+        waitFor(q,[&]{
+            REQUIRE(q.workers.size()==2);
+            for (auto& w:q.workers) if (!w.second->frozen) return false;
+            return true;
+        });
+        // The last durable checkpoint has two approved running jobs.
+        // Force SQLite to reject the Dry Run write while probes are held.
+        q.store.sql("PRAGMA query_only=ON");
+        bool rejected=false;
+        try {q.mode(true);} catch (const std::exception&) {rejected=true;}
+        REQUIRE(rejected && q.dry && q.workers.empty() && !fs::exists(q.root/L"execution.permit"));
+        for (auto& job:q.jobs) REQUIRE(job.state==Review);
+    }
+    {
+        Queue q(dir);
+        REQUIRE(q.dry);
+        q.mode(false);q.tick();
+        REQUIRE(q.workers.empty());
+        for (auto& job:q.jobs) {
+            REQUIRE(job.state==Review && fs::exists(q.input(job)) && !fs::exists(q.target(job)));
+            q.approve(job);
+        }
+        q.tick();
+        waitFor(q,[&]{return q.workers.empty();});
+        REQUIRE(q.complete());
+        q.pendingErrors.clear();
+        for (auto& job:q.jobs) q.fail(job,L"Verification failed");
+        q.event(L"Later success");
+        for (auto& job:q.jobs) REQUIRE(q.notice.find(job.title())!=Text::npos);
+        REQUIRE(q.notice.size()<256);
+    }
+}
 struct Screen {
     PROCESS_INFORMATION process{};
     HWND window{};
@@ -73,6 +134,7 @@ int wmain(int argc,wchar_t** argv) try {
     REQUIRE(argc==1);
     Screen{}.exercise();
     Text dir=L"TestQueue-"+std::to_wstring(GetTickCount64());
+    recoveryTests(dir+L"-recovery");
     Text original;
     {
         Queue q(dir);
@@ -129,6 +191,11 @@ int wmain(int argc,wchar_t** argv) try {
         prepare(q);
         q.approve(q.jobs[1]);q.approve(q.jobs[2]);
         q.corruptNext=true;q.tick();
+        // The corrupt output has already failed verification when space runs low.
+        q.workers.at(q.jobs[1].id)->result.wait();
+        q.full=true;q.tick();
+        REQUIRE(q.jobs[1].state==Failed && q.jobs[1].issue.find(L"Verification")!=Text::npos);
+        q.full=false;q.tick();
         waitFor(q,[&]{return q.workers.empty();});
         REQUIRE(q.jobs[1].state==Failed && q.jobs[2].state==Verified);
         REQUIRE(!fs::exists(q.target(q.jobs[1])) && q.evidence(q.jobs[1])==q.jobs[1].evidence);

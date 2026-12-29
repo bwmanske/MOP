@@ -2335,7 +2335,7 @@ struct Window {
         AppendMenuW(menu,MF_STRING,701,lab->paused?L"Resume queue":L"Pause queue");
         for (size_t i=0;i<lab->jobs.size();++i) {
             auto& job=lab->jobs[i];
-            if (job.state==sandbox::Running || job.state==sandbox::Stopped)
+            if (job.resumable())
                 AppendMenuW(menu,MF_STRING,720+i,(job.title()+L" — "+jobStatus(job)).c_str());
         }
 #endif

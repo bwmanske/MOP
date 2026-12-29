@@ -222,6 +222,8 @@ Follow [Review Phase 13](../README.md#review-phase-13). Each test prints the nam
 5. Choose **Open folder** on a verified job. Check the output under `QueueLab/Encode/Movie` and the intact input under `QueueLab/Movie`. A failed job remains available for review. A space wait retries automatically.
 6. Optional controls change concurrency, notifications and tray behavior. **Simulate shutdown on success** starts a cancelable countdown after verified completion. Windows stays on.
 
+After reopening, choose **Resume job** for each individually paused job. Other approved jobs can continue if the queue is running. If the sandbox cannot confirm its previous execution permission, it opens in Dry Run and requires fresh approval. This includes the first reopening of a queue saved by an earlier build without an execution permit.
+
 ### Future live workflow
 
 The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.

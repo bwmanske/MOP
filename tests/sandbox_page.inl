@@ -5,11 +5,13 @@
     bool halted=false,finished=false;
     Text jobStatus(const sandbox::Job& j) {
         using namespace sandbox;
+        if (halted) return L"Stopped · Check storage";
         switch (j.state) {
         case Preparing: return L"Generating sample and checking preset";
         case sandbox::Review: return L"Awaiting fresh approval";
         case Ready: return j.issue.empty()?L"Approved and queued":j.issue;
         case Waiting: return L"Waiting for 128 MiB above reserve";
+        case Held: return L"Paused · Resume to restart";
         case Running: {
             auto percent=lab->workers.at(j.id)->percent.load();
             return Text(percent<15?L"Rechecking  ":percent<83?L"Encoding  ":L"Verifying  ")+std::to_wstring(percent)+L"%";
@@ -44,8 +46,8 @@
             label(44,y+9,236,job.name(),Bold);
             label(278,y+9,w-705,jobStatus(job),Bold,job.state==sandbox::Failed?Warning:Accent);
             label(44,y+47,w-460,L"Queue720   /   1280 × 720   /   12 s   /   English stereo   /   Attempt "+std::to_wstring(job.attempts),Body,Muted);
-            if (!q.dry && (job.state==sandbox::Running || job.state==sandbox::Stopped))
-                child(720+int(i),job.state==sandbox::Stopped?L"Resume job":L"Pause job",w-197,y+26,150,36);
+            if (!q.dry && job.resumable())
+                child(720+int(i),job.state==sandbox::Running?L"Pause job":L"Resume job",job.state==sandbox::Held?w-420:w-197,y+26,130,36);
             if (!job.active()) {
                 if (!q.dry && (job.state==sandbox::Review || job.state==sandbox::Failed) && !job.evidence.empty())
                     child(710+int(i),L"Approve",w-410,y+26,110,36);
@@ -82,6 +84,7 @@
             finished=q.complete();
             if (seen!=q.notices) {
                 seen=q.notices;
+                q.pendingErrors.clear();
                 if (q.notify) {
                     if (inTray) {
                         auto note=tray;
@@ -101,6 +104,8 @@
         halted=true;
         for (auto& worker:lab->workers) worker.second->stop=true;
         KillTimer(hwnd,14);
+        SetThreadExecutionState(ES_CONTINUOUS);
+        refresh();
         warn(L"Queue stopped. Check private workspace permissions and free space before reopening.");
     }
     void sandboxCommand(int id) {
@@ -127,7 +132,7 @@
                 if (id/10==71 && !q.dry && (j.state==sandbox::Review || j.state==sandbox::Failed) && !j.evidence.empty()) {
                     if (ask(L"Approve one sandbox encode?\n\n"+q.input(j).wstring()+L"\n→ "+q.target(j).wstring()+
                         L"\n\nQueue720, H.264, English stereo, no subtitles. Allow 128 MiB. The source stays in staging.")) q.approve(j);
-                } else if (id/10==72 && !q.dry && (j.state==sandbox::Running || j.state==sandbox::Stopped)) q.toggle(j);
+                } else if (id/10==72 && !q.dry && j.resumable()) q.toggle(j);
                 else if (id/10==73 && !j.active()) q.priority(i,false);
                 else if (id/10==74 && !j.active() && ask(L"Remove this queue entry? All files will remain in the sandbox.")) q.priority(i,true);
                 else if (id/10==75 && j.state==sandbox::Verified) ShellExecuteW(hwnd,L"open",q.output.c_str(),nullptr,nullptr,SW_SHOWNORMAL);

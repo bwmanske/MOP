@@ -13,7 +13,10 @@
 namespace sandbox {
 using namespace synthetic;
 constexpr unsigned long long reserve=10ull<<30, allowance=128ull<<20;
-enum State { Preparing, Review, Ready, Waiting, Running, Stopped, Publishing, Verified, Failed };
+enum State { Preparing, Review, Ready, Waiting, Running, Stopped, Publishing, Verified, Failed, Held };
+struct SpaceWait : std::runtime_error {
+    SpaceWait():std::runtime_error("Insufficient reserved space") {}
+};
 struct Job {
     int id=0;
     State state=Preparing;
@@ -22,6 +25,7 @@ struct Job {
     Text title() const {return L"Harbor "+std::to_wstring(id);}
     Text name() const {return title()+L" (2020).mp4";}
     bool active() const {return state==Running || state==Stopped || state==Preparing;}
+    bool resumable() const {return state==Running || state==Stopped || state==Held;}
 };
 struct Result {
     Text evidence,digest;
@@ -73,13 +77,22 @@ struct Suspension {
     }
 };
 
-inline void watch(Control& c,HANDLE child,HANDLE initial,const Text& tool,const fs::path& log) {
+inline void watch(Control& c,HANDLE child,HANDLE initial,const Text& tool,const fs::path& log,
+                  const std::function<void()>& checkSpace) {
     Handle group{CreateJobObjectW(nullptr,nullptr)};
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     REQUIRE(group.h && SetInformationJobObject(group.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits)));
     REQUIRE(AssignProcessToJobObject(group.h,child));
-    REQUIRE(!c.stop && ResumeThread(initial)!=DWORD(-1));
+    // A pause between stages must also hold a newly created, still suspended child.
+    if (c.pause) {
+        c.frozen=true;
+        while (c.pause && !c.stop) Sleep(20);
+        c.frozen=false;
+    }
+    REQUIRE(!c.stop);
+    checkSpace();
+    REQUIRE(ResumeThread(initial)!=DWORD(-1));
     auto start=GetTickCount64();
     while (WaitForSingleObject(child,30)==WAIT_TIMEOUT) {
         REQUIRE(!c.stop);
@@ -95,6 +108,7 @@ inline void watch(Control& c,HANDLE child,HANDLE initial,const Text& tool,const 
             }
             start+=GetTickCount64()-at;
         }
+        checkSpace();
         REQUIRE(GetTickCount64()-start<120000);
         if (tool==L"HandBrakeCLI" && c.percent>=15) {
             std::ifstream file(log,std::ios::binary);
@@ -164,21 +178,61 @@ struct Store {
     ~Store(){sqlite3_close(db);}
 };
 
+// An old SQLite approval alone cannot restart work. Keep an exclusive handle
+// so revocation needs no new file or SQLite journal on a full volume.
+struct Permit {
+    Handle file{INVALID_HANDLE_VALUE};
+    static constexpr char marker[]="MOP sandbox execution 14";
+    bool open(const fs::path& path,bool create) {
+        REQUIRE(file.h==INVALID_HANDLE_VALUE);
+        file.h=CreateFileW(path.c_str(),GENERIC_READ|DELETE|(create?GENERIC_WRITE:0),0,nullptr,
+            create?CREATE_NEW:OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_WRITE_THROUGH,nullptr);
+        if (!create && file.h==INVALID_HANDLE_VALUE && GetLastError()==ERROR_FILE_NOT_FOUND) return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        REQUIRE(GetFileInformationByHandle(file.h,&info) && info.nNumberOfLinks==1 &&
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)));
+        DWORD n=0;
+        if (create) {
+            FILE_DISPOSITION_INFO cleanup{TRUE};
+            REQUIRE(SetFileInformationByHandle(file.h,FileDispositionInfo,&cleanup,sizeof(cleanup)));
+            REQUIRE(WriteFile(file.h,marker,sizeof(marker),&n,nullptr) && n==sizeof(marker) && FlushFileBuffers(file.h));
+            cleanup.DeleteFile=FALSE;
+            REQUIRE(SetFileInformationByHandle(file.h,FileDispositionInfo,&cleanup,sizeof(cleanup)));
+        } else {
+            char data[sizeof(marker)]{};
+            REQUIRE(!info.nFileSizeHigh && info.nFileSizeLow==sizeof(marker) &&
+                ReadFile(file.h,data,sizeof(data),&n,nullptr) && n==sizeof(data) && !memcmp(data,marker,sizeof(marker)));
+        }
+        return true;
+    }
+    bool revoke() {
+        if (file.h==INVALID_HANDLE_VALUE) return true;
+        FILE_DISPOSITION_INFO remove{TRUE};
+        if (!SetFileInformationByHandle(file.h,FileDispositionInfo,&remove,sizeof(remove))) return false;
+        CloseHandle(file.h);file.h=INVALID_HANDLE_VALUE;
+        return true;
+    }
+};
+
 // Only generated fixed names are legal. The checkpoint never supplies paths,
 // executable names, command lines, service endpoints or encoding options.
 struct Queue {
     fs::path base=fs::current_path(),root,stage,output;
     FixtureTree tree{base};
     Store store;
+    Permit permit;
+    std::atomic<size_t> reserved{0};
     bool dry=true,paused=false,notify=true,tray=false,armed=false,simulated=false;
     int limit=1,serial=0;
     ULONGLONG deadline=0;
-    Text notice;
+    Text notice,pendingErrors;
     unsigned notices=0;
     std::vector<Job> jobs;
     std::map<int,std::unique_ptr<Control>> workers;
 #ifdef MOP_QUEUE_TEST
-    bool full=false,corruptNext=false;
+    std::atomic<bool> full{false},holdProbes{false};
+    std::atomic<size_t> spaceSlots{3};
+    bool corruptNext=false;
 #endif
     explicit Queue(Text directory=L"QueueLab") {
         REQUIRE(base==fs::path(MOP_TEST_ROOT));
@@ -194,12 +248,14 @@ struct Queue {
         int count=0;
         REQUIRE(in>>version>>dry>>paused>>notify>>tray>>limit>>serial>>count);
         REQUIRE(version==L"Q14" && limit>=1 && limit<=3 && serial>=0 && serial<1000000 && count>=0 && count<=3);
+        if (!permit.open(root/L"execution.permit",false)) dry=true;
+        else if (dry) REQUIRE(permit.revoke());
         std::set<int> ids;
         for (int n=0;n<count;++n) {
             Job job;
             int state;
             REQUIRE(in>>job.id>>state>>job.attempts>>std::quoted(job.evidence)>>std::quoted(job.digest)>>std::quoted(job.issue));
-            REQUIRE(job.id>0 && job.id<=serial && ids.insert(job.id).second && state>=Preparing && state<=Failed);
+            REQUIRE(job.id>0 && job.id<=serial && ids.insert(job.id).second && state>=Preparing && state<=Held);
             job.state=State(state);
             jobs.push_back(job);
         }
@@ -214,8 +270,8 @@ struct Queue {
                     } else if (verified(j)) j.state=Verified;
                     else fail(j,L"Output missing or changed. Review both files.");
                 } else if (j.state==Running || j.state==Stopped) {
-                    if (j.state==Stopped) paused=true;
-                    j.state=Ready;j.issue=L"Interrupted. Restart from beginning.";
+                    j.state=j.state==Stopped?Held:Ready;
+                    j.issue=L"Interrupted. Restart from beginning.";
                 }
                 if (dry && j.state!=Verified && j.state!=Failed) j.state=Review;
             }
@@ -223,9 +279,9 @@ struct Queue {
         save();
     }
     ~Queue() {for(auto& w:workers) w.second->stop=true;workers.clear();}
-    void save(const Job* changed=nullptr,bool enteringDry=false) {
+    void save(const Job* changed=nullptr) {
         std::wostringstream out;
-        out<<L"Q14 "<<(dry || enteringDry)<<L' '<<paused<<L' '<<notify<<L' '<<tray<<L' '<<limit<<L' '<<serial<<L' '<<jobs.size();
+        out<<L"Q14 "<<dry<<L' '<<paused<<L' '<<notify<<L' '<<tray<<L' '<<limit<<L' '<<serial<<L' '<<jobs.size();
         for (auto& j:jobs) out<<L' '<<j.id<<L' '<<int(j.state)<<L' '<<j.attempts<<L' '<<std::quoted(j.evidence)
             <<L' '<<std::quoted(j.digest)<<L' '<<std::quoted(j.issue);
         store.save(out.str(),changed);
@@ -237,14 +293,16 @@ struct Queue {
         try {return j.digest.size()==64 && fingerprint(target(j)).digest==j.digest;}
         catch (...) {return false;}
     }
-    void event(Text message) {notice=message;++notices;}
+    void event(Text message) {notice=pendingErrors.empty()?message:pendingErrors;++notices;}
     void fail(Job& j,Text reason) {
         j.state=Failed;j.issue=reason;armed=false;deadline=0;
-        event(j.title()+L" — "+reason);save(&j);
+        if (!pendingErrors.empty()) pendingErrors+=L"  |  ";
+        pendingErrors+=j.title()+L" — "+reason;
+        event(pendingErrors);save(&j);
     }
     bool capacity(size_t slots) const {
 #ifdef MOP_QUEUE_TEST
-        if (full) return false;
+        if (full || slots>spaceSlots) return false;
 #endif
         return fs::space(root).available>reserve+allowance*slots;
     }
@@ -260,13 +318,26 @@ struct Queue {
         return L"Movie-v1/"+tools+tree.identity(output)+L"/"+tree.identity(stage)+L"/"+
             revision(input(job))+L"/"+revision(preset(job));
     }
+    void checkReserved() const {
+        if (!capacity(reserved.load())) throw SpaceWait();
+    }
     Result process(Job job,Control& control,bool corrupt) {
-        REQUIRE(capacity(1) && !control.stop);
-        wchar_t hb[]=HB_EXE,ff[]=FF_EXE,probe[]=PROBE_EXE;
-        wchar_t* args[]{nullptr,hb,ff,probe};
+        REQUIRE(!control.stop);
+        checkReserved();
+        wchar_t hb[]=HB_EXE,ff[]=FF_EXE,probePath[]=PROBE_EXE;
+        wchar_t* args[]{nullptr,hb,ff,probePath};
         Lab lab(args);
         lab.supervise=[&](HANDLE child,HANDLE thread,const Text& tool,const fs::path& log) {
-            watch(control,child,thread,tool,log);
+#ifdef MOP_QUEUE_TEST
+            if (holdProbes && tool==L"FFprobe") control.pause=true;
+#endif
+            watch(control,child,thread,tool,log,[this]{checkReserved();});
+        };
+        auto probe=[&](const Copy& file) {
+            REQUIRE(!control.stop && currentVideo(file));
+            auto data=lab.run(L"FFprobe",L"-v error "+probeArguments(file));
+            REQUIRE(!control.stop && currentVideo(file));
+            return streamDetails(data,file.bytes);
         };
         auto work=lab.root/L"Work";
         auto& s=lab.settings;
@@ -282,7 +353,8 @@ struct Queue {
                 L"-f lavfi -i sine=frequency=400:sample_rate=48000:duration=12 "
                 L"-c:v mpeg4 -q:v 4 -c:a aac -ac 2 -metadata:s:a:0 language=eng "
                 L"-disposition:a:0 default "+arg(generated));
-            REQUIRE(!control.stop && capacity(1));
+            REQUIRE(!control.stop);
+            checkReserved();
             publish(tree,generated,input(job));
             REQUIRE(!control.stop);
             publish(tree,s.values.at(L"presetFile"),preset(job));
@@ -298,25 +370,28 @@ struct Queue {
         s.values[L"720p"]=L"Queue720";
         Proposal p;
         p.source=fingerprint(input(job));p.seriesName=job.title();p.releaseYear=L"2020";
-        auto source=probeVideo(p.source,s,{});
+        auto source=probe(p.source);
         REQUIRE(source.sound.size()==1 && source.captions.empty());
         lab.audioDuration(input(job),source);
         auto plan=planEncode(p,source,s,{},false);
         Timing timing;
-        validatePreview(p,source,s,readProfiles(s),timing,plan,{});
+        REQUIRE(plan.external.empty());
+        validatePreview(p,source,s,readProfiles(s),timing,plan,[&]{return control.stop.load();});
         REQUIRE(plan.review.empty() && plan.encode && !plan.mkv && plan.sound.index==1 &&
             plan.preset==L"Queue720" && !plan.estimateIncomplete && plan.estimate>0 &&
             plan.estimate<allowance/2 && fs::path(plan.output)==target(job));
         REQUIRE(!control.stop);
         if (job.state==Preparing) return result;
-        REQUIRE(job.state==Running && !control.stop && capacity(1));
+        REQUIRE(job.state==Running && !control.stop);
+        checkReserved();
         tree.destination(target(job));
         auto raw=work/L"encode.mp4";
         lab.tree.destination(raw);
         control.percent=15;
         lab.run(L"HandBrakeCLI",L"--preset-import-file "+arg(preset(job))+L" -Z Queue720 -i "+
             arg(input(job))+L" -o "+arg(raw)+L" -s none --subtitle-burned=none --disable-hw-decoding --no-markers");
-        REQUIRE(!control.stop && capacity(1));
+        REQUIRE(!control.stop);
+        checkReserved();
         control.percent=83;
         OutputExpectation expected;
         expected.width=1280;expected.height=720;expected.durationMs=12000;expected.channels=2;
@@ -330,7 +405,7 @@ struct Queue {
         lab.ff(mux+(corrupt?L" -t 2 ":L" ")+arg(candidate));
         control.percent=90;
         auto file=fingerprint(candidate);
-        auto clip=probeVideo(file,s,{});
+        auto clip=probe(file);
         REQUIRE(clip.sound.size()==1);
         lab.audioDuration(candidate,clip);
         lab.ff(L"-i "+arg(candidate)+L" -map 0:v -map 0:a -f null -");
@@ -357,6 +432,7 @@ struct Queue {
 #ifdef MOP_QUEUE_TEST
         if (!preparing) {corrupt=corruptNext;corruptNext=false;}
 #endif
+        reserved=workers.size()+1;
         c->result=std::async(std::launch::async,[this,job=j,control=c.get(),corrupt]{return process(job,*control,corrupt);});
         workers.emplace(j.id,std::move(c));
     }
@@ -384,21 +460,29 @@ struct Queue {
         if (simulation==dry) return;
         armed=false;deadline=0;
         if (simulation) {
-            // Persist the stop before joining tools. Even a power loss during
-            // cancellation must not restore execution permission.
             for (auto& w:workers) w.second->stop=true;
-            save(nullptr,true);
+            dry=true;
+            bool revoked=permit.revoke();
+            std::exception_ptr checkpointError;
+            try {save();} catch (...) {checkpointError=std::current_exception();}
             // Keep the transition synchronous. No worker or publisher survives
             // when the window reports that Dry Run has taken effect.
             workers.clear();
+            reserved=0;
             for (auto& j:jobs) {
                 if (j.state==Preparing) {j.state=Failed;j.issue=L"Generation cancelled. Remove this row.";}
                 else if (j.state!=Verified && j.state!=Failed) j.state=Review;
             }
+            if (checkpointError) std::rethrow_exception(checkpointError);
+            REQUIRE(revoked);
+        } else {
+            REQUIRE(permit.open(root/L"execution.permit",true));
+            dry=false;
         }
-        dry=simulation;save();
+        save();
     }
     void toggle(Job& j) {
+        if (!dry && j.state==Held) {j.state=Ready;save(&j);return;}
         REQUIRE(!dry && (j.state==Running || j.state==Stopped));
         auto& worker=*workers.at(j.id);
         j.state=j.state==Running?Stopped:Running;
@@ -431,6 +515,10 @@ struct Queue {
     void finish(Job& j) {
         auto w=std::move(workers.at(j.id));
         workers.erase(j.id);
+        struct Release {
+            Queue& queue;
+            ~Release(){queue.reserved=queue.workers.size();}
+        } release{*this};
         try {
             auto result=w->result.get();
             REQUIRE(!dry && !w->stop);
@@ -440,7 +528,7 @@ struct Queue {
                 return;
             }
             REQUIRE(j.state==Running && result.evidence==j.evidence && evidence(j)==j.evidence);
-            if (!capacity(1)) {j.state=Waiting;save(&j);return;}
+            checkReserved();
             // Journal the verified digest before the non-overwriting rename.
             // After a crash only that exact final file can complete this job.
             j.digest=result.digest;j.state=Publishing;save(&j);
@@ -450,11 +538,13 @@ struct Queue {
             REQUIRE(verified(j));
             j.state=Verified;j.issue.clear();save(&j);
             event(j.title()+L" verified. Staging source preserved.");
+        } catch (const SpaceWait&) {
+            if (j.state==Preparing) {fail(j,L"Insufficient space to prepare sample.");return;}
+            j.state=Waiting;save(&j);event(j.title()+L" waiting for reserved space.");
         } catch (const std::exception& e) {
             std::string reason=e.what();
             std::wcerr<<Text(reason.begin(),reason.end())<<std::endl;
-            if (j.state!=Preparing && j.state!=Publishing && !capacity(1)) {j.state=Waiting;save(&j);}
-            else fail(j,j.state==Preparing?L"Preparation failed. Check tools and space.":
+            fail(j,j.state==Preparing?L"Preparation failed. Check tools and space.":
                 w->percent>=83?L"Verification failed. Review output and source.":L"Check source, preset, destination or encoder.");
         }
     }
