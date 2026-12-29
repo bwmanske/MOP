@@ -11,7 +11,7 @@ struct Cue {
 struct Timing {
     std::vector<Fade> fades;
     std::map<int,std::vector<Cue>> cues;
-    bool complete=false;
+    bool complete=false,discontinuity=false;
 };
 std::string readLuma(const Copy&,const Settings&,const Canceled&);
 std::string readCues(const Copy&,const Settings&,const Text& external,const Canceled&);

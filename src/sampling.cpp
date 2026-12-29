@@ -137,10 +137,18 @@ Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) 
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
     auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,pix_fmt,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
+    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,pix_fmt,duration,start_time,sample_rate,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
         L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
+}
+static std::optional<long long> streamTime(const std::string& line,const char* field) {
+    std::wistringstream input(value(line,field));
+    input.imbue(std::locale::classic());
+    double secondsValue=0;
+    if (!(input>>secondsValue) || !input.eof() || !std::isfinite(secondsValue) ||
+        std::abs(secondsValue)>=1000000) return {};
+    return std::llround(secondsValue*1000);
 }
 Clip streamDetails(const std::string& data,long long bytes) {
     std::istringstream lines(data);
@@ -167,6 +175,7 @@ Clip streamDetails(const std::string& data,long long bytes) {
         bool english=lang==L"eng" || lang==L"en";
         if (type==L"video" && value(line,"attached_pic")!=L"1") ++v.videos;
         if (type==L"video" && video.empty() && value(line,"attached_pic")!=L"1") {
+            v.videoStartMs=streamTime(line,"start_time");
             v.pixels=value(line,"pix_fmt");
             v.codec=codec; v.level=_wtoi(value(line,"level").c_str());
             v.fpsMilli=frameRate(line);
@@ -213,8 +222,10 @@ Clip streamDetails(const std::string& data,long long bytes) {
                 has("effects only") || has("music and effects") || has("music effects") || has(" m e ");
             int channels=_wtoi(value(line,"channels").c_str());
             stream.channels=channels;
-            double length=wcstod(value(line,"duration").c_str(),nullptr);
-            if (length>0 && length<86400) stream.durationMs=std::llround(length*1000);
+            stream.startMs=streamTime(line,"start_time");
+            stream.sampleRate=_wtoi(value(line,"sample_rate").c_str());
+            auto length=streamTime(line,"duration");
+            if (length && *length>0 && *length<86400000) stream.durationMs=*length;
             stream.layout=value(line,"channel_layout");
             stream.bitrate=_wtoi64(value(line,"bit_rate").c_str());
             if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS").c_str());

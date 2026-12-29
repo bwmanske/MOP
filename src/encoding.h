@@ -14,6 +14,7 @@ struct EncodePreview {
     std::vector<StreamInfo> captions;
     StreamInfo sound;
     bool encode=false,limit720=false,mkv=false;
+    bool intervalKnown=false,estimateIncomplete=false;
     long long startMs=0,endMs=0;
     unsigned long long estimate=0;
     void hold(const Text&);

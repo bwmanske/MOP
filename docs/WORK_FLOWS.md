@@ -173,8 +173,8 @@ Return to North Pier. **Review live mode** warns that enabling live operation pe
 1. In **Settings → Encoding**, choose an exported HandBrake preset JSON file and check that the four preset names match the export. Save settings. A missing export leaves other checks available.
 2. In **Encoding**, run preflight on the saved Dry Run selections. Full-frame television analysis can take time. **Stop preflight** leaves the previous completed snapshot intact.
 3. Read the selected streams and any conversion or compatibility warnings. Verify the container, resolution limits, audio and subtitle burn settings. An export check cannot verify how an installed encoder would actually run.
-4. Compare candidate times against playback. Confirm cold openings, story scenes after credits, internal dark transitions and selected episode order. Review cues that cross cuts or fall outside the video. Timestamps alone cannot prove that dialogue and subtitles match.
-5. Review the per-output estimate, queue total, free space and configured reserve. Recheck after changes to files, tools, exported presets or storage. These figures do not reserve storage.
+4. Compare candidate times against playback. Confirm cold openings, story scenes after credits, internal dark transitions and selected episode order. Review cues that cross cuts or fall outside the video. If frame gaps or ambiguous fades prevent a cut proposal, source timing checks cannot establish which episode contains the cues. Timestamps alone cannot prove that dialogue and subtitles match.
+5. Review the per-output estimate, queue total, free space and configured reserve. Recheck after changes to files, tools, exported presets or storage. An incomplete estimate affects every job on the same volume. Check constant-quality settings, missing bitrates and passthrough fallbacks before relying on a total. These figures do not reserve storage.
 
 The validation results remain simulations. This screen cannot encode, move or quarantine a file.
 

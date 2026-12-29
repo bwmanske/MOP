@@ -1,5 +1,6 @@
 #pragma once
 #include "compare.h"
+#include <optional>
 
 namespace mop {
 struct StreamInfo {
@@ -9,10 +10,13 @@ struct StreamInfo {
     bool excluded=false,forced=false,full=false,signs=false,sdh=false;
     bool preferred=false,original=false,ambiguous=false;
     long long durationMs=0;
+    std::optional<long long> startMs;
+    int sampleRate=0;
 };
 struct Clip {
     long long duration=0;
     double start=0;
+    std::optional<long long> videoStartMs;
     Text tracks;
     bool audio=false;
     Quality quality;

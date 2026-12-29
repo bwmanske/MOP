@@ -373,3 +373,5 @@ The user approved all seven review recommendations. Preserve escaped track title
 The user approved Phase 9 and its merge into main. Begin Phase 10 on `feature/phase-10` from main. Phase 11 requires separate explicit authorization.
 
 The user selected Dry Run validation of HandBrake presets, stream compatibility, subtitle timing, cut points and free space. Defer live encoding and quarantine. The queue cannot grant live approvals. Use synthetic inputs for testing.
+
+The user approved all six Phase 10 review recommendations. Recognize current and legacy HandBrake container names, verify foreign-audio search and burn controls, check audio timing and conversion settings, withhold cuts across suspicious frame gaps, separate source subtitle timing from episode coverage and report incomplete capacity estimates across the affected volume.
