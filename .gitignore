@@ -67,3 +67,6 @@
 !/src/preflight.h
 !/src/preflight.cpp
 !/tests/preflight_tests.cpp
+!/tests/synthetic_processing.cpp
+!/src/output_checks.cpp
+!/src/output_checks.h

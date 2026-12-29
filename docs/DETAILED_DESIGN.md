@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–9 are approved and merged. Phase 10 is authorized. Phase 11 requires separate explicit approval.
+**Phase**  Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -259,6 +259,14 @@ For television, decode locally with FFmpeg once per distinct source and capture 
 For each output, use the greater of input bytes and available average bitrate estimates for the source duration, then include external subtitle bytes and a 10% allowance. Aggregate by output volume, use the lowest observed available capacity and preserve the configured reserve. This deliberately budgets an entire input per selected episode. Constant quality, variable bitrate and changing quotas make the estimates uncertain. For average bitrate, retain known components and flag missing or invalid rates. Constant quality uses a source-based estimate. Unknown rate control, missing profiles and uncertain output bitrates also require review. Mark totals containing incomplete estimates as unverified for every job on that volume. No disk allocation occurs.
 
 Publish results in the existing simulated queue transaction. Cancellation discards incomplete checks. Reuse the previous schema and invalidate earlier preview results when the revised Phase 10 planning context is first loaded.
+
+### Phase 11 isolated synthetic processing
+
+An opt-in CTest executable creates a unique directory under the local build root. The only command arguments are the installed tool paths. It generates its own sources, presets and expected results. No desktop code can invoke the fixture runner. Planning uses the existing Dry Run logic in memory. The separate test harness executes only its fixed scenarios and checks the plan against independent expectations. Neither a database nor a user profile supplies jobs.
+
+For pass-through and remux, copy packets and write the planned metadata. For SD, UHD and the second episode of a two-episode source, export and import isolated software H.264 Level 4.1 presets. Explicitly clear the obsolete auto-crop flag in generated exports when it conflicts with no-crop mode. Use the preset's first-track selection for the single generated AAC soundtrack. Disable subtitle selection and burning in HandBrake. Mux only the selected episode's shifted forced subtitle packets as a separate MKV track.
+
+Before publication, require successful tool exits, full audio/video decode, expected dimensions, format, track properties, metadata, start offsets within 100 ms and durations within 250 ms. Use packet timing when Matroska omits audio duration. Check copied stream SHA-256 hashes before and after muxing. For the episode, compare cue content and timing with the known fixture and check a white frame during the cue for visible burn-in. This check is specific to the synthetic image. Recheck source identity and hash. Publish only verified candidates with a non-replacing move inside the run directory. Keep failed work for diagnosis and try the remaining scenarios.
 
 ### Full processing workflow
 

@@ -178,6 +178,13 @@ Return to North Pier. **Review live mode** warns that enabling live operation pe
 
 The validation results remain simulations. This screen cannot encode, move or quarantine a file.
 
+### Phase 11 isolated verification
+
+1. Follow [the synthetic test instructions](../README.md#review-phase-11) in a dedicated local build directory. This is separate from the desktop Encoding screen.
+2. Open the new `synthetic-{GUID}` directory. `Inputs` contains generated media. `Work` contains presets, intermediate files and diagnostic logs. Treat this entire directory as private.
+3. Inspect `Verified/Movie` for the unchanged-stream movie, colorized remux, SD encode and 1080p downscale. Inspect `Verified/TV` for episode two. It should last approximately seven seconds. Enable subtitles to see “Second” at about 1.5 seconds. Disable them to check the white image.
+4. A failed case reports an error and leaves its work outside `Verified`. The remaining cases continue. Each run uses a new directory and leaves earlier results intact.
+
 ### Future live workflow
 
 The live queue shows the North Pier job in progress, an independently approved movie waiting for capacity, and a verified movie awaiting external transfer.
@@ -240,4 +247,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–9 are approved and merged. Phase 10 is authorized. Phase 11 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval.

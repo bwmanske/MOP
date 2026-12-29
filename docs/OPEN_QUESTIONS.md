@@ -15,10 +15,11 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–9 are approved and merged. Phase 10 is authorized. Phase 11 requires separate explicit approval.
+- Phases 1–10 are approved and merged. Phase 11 is authorized. Phase 12 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
 - Phase 10 validates preset exports, streams, subtitle timestamps, candidate cuts and free space in Dry Run. Before live execution, confirm effective encoder behavior, no burn-in, dialogue synchronization, story continuity and the actual output size. Recheck capacity immediately before any future write. A preview is never an approval.
+- Phase 11 uses generated single-soundtrack fixtures. Before any live processing, verify effective HandBrake audio choices with multiple soundtracks, personal preset exports, external subtitle formats and real-world timing under separate authorization. Explicit track selection in a synthetic MKV trial produced MP3 despite an AAC export. Always check the resulting stream.
 - Establish independently reviewed title and duplicate labels for representative acceptance testing. Keep calibration examples separate. Filename-derived expectations and technical stream counts cannot establish identification accuracy.
 - Before production staging, verify permissions, stable file identifiers, drive mappings, disconnection and recovery on separately authorized SMB fixtures. Confirm destination capacity under representative quotas.
 - Confirm server paths and library access against a separately authorized Plex test instance. Check GUID coverage, pagination, refresh behavior and metadata agents. The synthetic fixtures do not establish compatibility with every server or path mapping.

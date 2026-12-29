@@ -1,0 +1,16 @@
+#pragma once
+#include "preflight.h"
+
+namespace mop {
+// Evidence from the completed file. These checks never authorize a move.
+struct OutputExpectation {
+    Text container,language;
+    int width=0,height=0,channels=0;
+    long long durationMs=0;
+    bool encoded=false;
+    std::map<Text,Text> tags;
+    std::vector<Cue> forcedEnglish;
+};
+Text outputIssue(const OutputExpectation&,const Clip&,const std::map<Text,Text>& tags,
+                 const std::vector<Cue>& cues,bool decoded,bool streamsPreserved);
+}
