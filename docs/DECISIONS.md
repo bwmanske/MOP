@@ -381,3 +381,5 @@ The user approved all six Phase 10 review recommendations. Recognize current and
 The user approved Phase 10 and its merge into main. Begin Phase 11 on `feature/phase-11` from main. Phase 12 requires separate explicit authorization.
 
 The user approved encoding, remuxing, pass-through and output verification using isolated synthetic media. Keep live processing and quarantine deferred. Use generated presets and media only. The desktop Dry Run queue retains its existing restrictions.
+
+The user approved all six pre-merge corrections. Check video duration and continuity from decoded frames, verify both episodes by picture and sound, require actual subtitle disposition flags, test standalone and grouped editions, protect every fixture directory and allow multiple jobs to use the same preset name.

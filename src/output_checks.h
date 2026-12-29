@@ -11,6 +11,12 @@ struct OutputExpectation {
     std::map<Text,Text> tags;
     std::vector<Cue> forcedEnglish;
 };
+// Decoded frame and content evidence for the fixed 10 fps test fixtures.
+struct DecodedOutput {
+    std::vector<Cue> frames;
+    std::vector<double> luma,zeroCrossings;
+};
+Text decodedIssue(const DecodedOutput&,long long durationMs,int episode);
 Text outputIssue(const OutputExpectation&,const Clip&,const std::map<Text,Text>& tags,
                  const std::vector<Cue>& cues,bool decoded,bool streamsPreserved);
 }

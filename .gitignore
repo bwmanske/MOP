@@ -68,5 +68,7 @@
 !/src/preflight.cpp
 !/tests/preflight_tests.cpp
 !/tests/synthetic_processing.cpp
+!/tests/fixture_tree.h
+!/tests/fixture_tree_tests.cpp
 !/src/output_checks.cpp
 !/src/output_checks.h

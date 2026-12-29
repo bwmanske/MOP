@@ -247,7 +247,8 @@ Clip streamDetails(const std::string& data,long long bytes) {
                    (special?L" alternate":L"");
         }
         if (type==L"subtitle") {
-            bool forced=value(line,"forced")==L"1" || has(" forced ");
+            stream.forcedDisposition=value(line,"forced")==L"1";
+            bool forced=stream.forcedDisposition || has(" forced ");
             bool signs=has(" signs ") || has(" songs ");
             stream.sdh=has(" sdh ") || has("hearing impaired") || value(line,"hearing_impaired")==L"1";
             bool dialogue=has(" dialogue ") || has(" dialog ");

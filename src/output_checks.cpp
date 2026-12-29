@@ -1,7 +1,36 @@
 #include "output_checks.h"
 #include <cstdlib>
+#include <cmath>
 
 namespace mop {
+Text decodedIssue(const DecodedOutput& data,long long durationMs,int episode) {
+    // Every generated test case is CFR at 10 frames/s. Container duration
+    // can include trailing audio, so validate each decoded video interval.
+    if (durationMs<=0 || durationMs%100 || data.frames.size()!=size_t(durationMs/100))
+        return L"Incorrect decoded frame count";
+    const auto origin=data.frames.front().start;
+    if (std::abs(origin)>100) return L"Unexpected video start";
+    for (size_t i=0;i<data.frames.size();++i) {
+        const auto& frame=data.frames[i];
+        auto expected=origin+static_cast<long long>(i)*100;
+        if (std::abs(frame.start-expected)>3 || std::abs(frame.end-expected-100)>3)
+            return L"Gap or unexpected duration in decoded video";
+    }
+    if (!episode) return {};
+    if ((episode!=1 && episode!=2) || data.luma.size()!=data.frames.size())
+        return L"Missing episode picture evidence";
+    for (size_t i=0;i<data.luma.size();++i) {
+        const bool black=i<5 || i+5>=data.luma.size();
+        double target=black?16:(episode==1?126:235);
+        if (!std::isfinite(data.luma[i]) || std::abs(data.luma[i]-target)>5)
+            return black?L"Missing half-second black boundary":L"Wrong episode picture";
+    }
+    // Five central seconds of 400 Hz or 800 Hz audio, two crossings per cycle.
+    if (data.zeroCrossings.size()!=5) return L"Missing episode audio evidence";
+    for (auto count:data.zeroCrossings)
+        if (!std::isfinite(count) || std::abs(count-800*episode)>20) return L"Wrong episode audio";
+    return {};
+}
 Text outputIssue(const OutputExpectation& expected,const Clip& clip,const std::map<Text,Text>& tags,
                  const std::vector<Cue>& cues,bool decoded,bool streamsPreserved) {
     if (!decoded) return L"Full audio/video decode failed";
@@ -25,7 +54,7 @@ Text outputIssue(const OutputExpectation& expected,const Clip& clip,const std::m
         return L"Unexpected subtitle count";
     if (!clip.captions.empty()) {
         const auto& sub=clip.captions.front();
-        if (!sub.preferred || !sub.forced || sub.language!=L"eng" || sub.codec!=L"subrip")
+        if (!sub.preferred || !sub.forcedDisposition || sub.language!=L"eng" || sub.codec!=L"subrip")
             return L"Missing selectable default forced English track";
         for (size_t i=0;i<cues.size();++i) {
             if (cues[i].start<0 || cues[i].end<=cues[i].start || cues[i].end>clip.duration ||

@@ -1,5 +1,8 @@
 // Opt-in integration test only. No media arguments, desktop settings, queue or user presets.
 #include "output_checks.h"
+#include "fixture_tree.h"
+#include <cmath>
+#include <set>
 #include <algorithm>
 #include <objbase.h>
 #include <fstream>
@@ -24,14 +27,6 @@ bool plain(const fs::path& path) {
     auto attr=GetFileAttributesW(path.c_str());
     return attr!=INVALID_FILE_ATTRIBUTES && !(attr&FILE_ATTRIBUTE_REPARSE_POINT);
 }
-void localFolder(fs::path path) {
-    REQUIRE(path.is_absolute() && GetDriveTypeW(path.root_path().c_str())==DRIVE_FIXED);
-    for (;;) {
-        REQUIRE(plain(path) && fs::is_directory(path));
-        if (path==path.root_path()) break;
-        path=path.parent_path();
-    }
-}
 Copy fingerprint(const fs::path& path) {
     WIN32_FILE_ATTRIBUTE_DATA attr{};
     REQUIRE(plain(path) && GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attr));
@@ -52,8 +47,17 @@ Text date() {
 }
 struct Lab {
     Settings settings=defaults(false);
+    FixtureTree tree{fs::current_path()};
     fs::path root;
     int runs=0;
+    Copy sharedSource;
+    void writeNew(const fs::path& path,const std::string& data) {
+        tree.destination(path);
+        Handle handle{CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        DWORD written=0;
+        REQUIRE(handle.h!=INVALID_HANDLE_VALUE && data.size()<=MAXDWORD &&
+            WriteFile(handle.h,data.data(),DWORD(data.size()),&written,nullptr) && written==data.size());
+    }
     Lab(wchar_t** tools) {
         int index=1;
         for (Text key:{L"HandBrakeCLI",L"FFmpeg",L"FFprobe"}) {
@@ -62,23 +66,24 @@ struct Lab {
             settings.values[key]=file.wstring();
         }
         auto base=fs::current_path();
-        localFolder(base);
         REQUIRE(base==fs::path(MOP_TEST_ROOT));
         GUID id{};wchar_t name[40]{};
         REQUIRE(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id,name,40));
         root=base/(Text(L"synthetic-")+name);
-        REQUIRE(fs::create_directory(root));
-        for (auto sub:{L"Inputs",L"Work",L"Verified"}) REQUIRE(fs::create_directory(root/sub));
+        tree.ensure(root);
+        for (auto sub:{L"Inputs",L"Work",L"Verified"}) tree.ensure(root/sub);
         settings.values[L"Encode"]=(root/L"Verified").wstring();
         std::wcout<<L"Isolated run "<<root.filename().wstring()<<std::endl;
     }
     // Commands are fixed by the test. Only stdout is parsed. No inherited
     // provider variables, GUI configuration, FFREPORT or shell expansion.
     std::string run(const Text& key,const Text& args) {
-        localFolder(root);
+        tree.check();
         auto exe=settings.values.at(key);
         Text command=quote(exe)+L" "+args;
         auto log=root/L"Work"/std::to_wstring(++runs);
+        tree.destination(log);
+        tree.destination(log.wstring()+L".log");
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         Handle input{CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr)};
         Handle output{CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_NEW,0,nullptr)};
@@ -112,9 +117,9 @@ struct Lab {
         return {std::istreambuf_iterator<char>(read),{}};
     }
     std::string ff(const Text& args) {return run(L"FFmpeg",L"-v error -xerror -nostdin -n "+args);}
-    void preset(Text name,bool hd,bool subs) {
-        auto file=root/L"Work"/(name+L".json");
-        REQUIRE(!fs::exists(file));
+    void preset(const fs::path& work,Text name,bool hd,bool subs) {
+        auto file=work/(name+L".json");
+        tree.destination(file);
         run(L"HandBrakeCLI",L"-Z "+quote(hd?L"Fast 1080p30":L"Fast 720p30")+
             L" -e x264 --encoder-level 4.1 --encoder-preset ultrafast -b 1200 --no-multi-pass "
             L"--crop-mode none -s none --subtitle-burned=none "
@@ -127,11 +132,47 @@ struct Lab {
         std::string flag="\"PictureAutoCrop\": true";
         auto pos=data.find(flag);
         if (pos!=std::string::npos) data.replace(pos,flag.size(),"\"PictureAutoCrop\": false");
-        auto fixture=root/L"Work"/(name+L"-fixture.json");
-        REQUIRE(!fs::exists(fixture));
-        std::ofstream(fixture,std::ios::binary)<<data;
+        auto fixture=work/(name+L"-fixture.json");
+        writeNew(fixture,data);
         settings.values[L"presetFile"]=fixture.wstring();
         settings.values[Text(hd?L"1080p":L"720p")+(subs?L"-Subs":L"")]=name;
+    }
+    static double number(const std::string& value) {
+        size_t used=0;
+        double parsed=std::stod(value,&used);
+        REQUIRE(used==value.size() && std::isfinite(parsed) && std::abs(parsed)<1000000);
+        return parsed;
+    }
+    static std::vector<double> measurements(const std::string& text,const std::string& key) {
+        std::istringstream lines(text);
+        std::vector<double> result;
+        for (std::string line;std::getline(lines,line);)
+            if (line.rfind(key,0)==0) result.push_back(number(line.substr(key.size())));
+        return result;
+    }
+    DecodedOutput decode(const Copy& file,bool episode) {
+        DecodedOutput data;
+        std::istringstream frames(run(L"FFprobe",L"-v error -select_streams v:0 -show_entries "
+            L"frame=best_effort_timestamp_time,duration_time -of compact "+quote(file.path)));
+        for (std::string line;std::getline(frames,line);) {
+            if (line.rfind("frame|",0)!=0) continue;
+            auto ms=[&](const std::string& field) {
+                auto pos=line.find(field);
+                REQUIRE(pos!=std::string::npos);
+                pos+=field.size();
+                return std::llround(number(line.substr(pos,line.find('|',pos)-pos))*1000);
+            };
+            auto start=ms("|best_effort_timestamp_time=");
+            data.frames.push_back({start,start+ms("|duration_time=")});
+        }
+        if (episode) {
+            data.luma=measurements(readLuma(file,settings,{}),"lavfi.signalstats.YAVG=");
+            auto tones=ff(L"-ss 1 -t 5 -i "+quote(file.path)+L" -vn -sn -af "
+                L"aformat=channel_layouts=mono,aresample=48000,asetnsamples=n=48000:p=0,"
+                L"astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.1.Zero_crossings:file=- -f null -");
+            data.zeroCrossings=measurements(tones,"lavfi.astats.1.Zero_crossings=");
+        }
+        return data;
     }
     void audioDuration(const fs::path& file,Clip& clip) {
         // Matroska frequently omits stream.duration. Require packet evidence
@@ -186,46 +227,95 @@ struct Job {
     Text title;
     fs::path relative;
     int width,height;
+    int episode=0;
 };
 Text seconds(long long ms) {
     REQUIRE(ms>=0);
     return std::to_wstring(ms/1000)+L"."+std::to_wstring(1000+ms%1000).substr(1);
 }
-void publish(const fs::path& candidate,const fs::path& target) {
-    localFolder(target.parent_path());
+void publish(const FixtureTree& tree,const fs::path& candidate,const fs::path& target) {
+    tree.destination(target);
     REQUIRE(plain(candidate) && !fs::exists(target));
     REQUIRE(MoveFileW(candidate.c_str(),target.c_str()));
 }
-void exercise(Lab& lab,const Job& job) {
+// Reproduce the pre-merge failures with actual media. These files remain
+// under Work. Keep the second episode's metadata and subtitle stream intact.
+void rejectInvalidOutputs(Lab& lab,const fs::path& work,const fs::path& candidate,
+                          const OutputExpectation& want) {
+    auto make=[&](const Text& name,const Text& options) {
+        auto path=work/(name+L".mkv");
+        lab.tree.destination(path);
+        lab.ff(options+L" -c copy "+arg(path));
+        return fingerprint(path);
+    };
+    auto second=L" -i "+arg(candidate);
+    auto shortVideo=make(L"short",L"-t 4"+second+second+L" -map 0:v -map 1:a -map 1:s");
+    auto clip=probeVideo(shortVideo,lab.settings,{});
+    REQUIRE(std::abs(clip.duration-7000)<250);
+    auto shortFrames=lab.decode(shortVideo,true);
+    REQUIRE(shortFrames.frames.size()==40);
+    REQUIRE(decodedIssue(shortFrames,7000,2)==L"Incorrect decoded frame count");
+
+    auto mislabeled=make(L"label",second+L" -map 0 -metadata:s:s:0 title=Forced -disposition:s:0 default");
+    clip=probeVideo(mislabeled,lab.settings,{});
+    lab.audioDuration(mislabeled.path,clip);
+    REQUIRE(clip.captions.size()==1 && clip.captions[0].forced && !clip.captions[0].forcedDisposition);
+    auto timing=analyzeTiming({},readCues(mislabeled,lab.settings,{},{}),clip);
+    auto cues=timing.cues.at(clip.captions[0].index);
+    REQUIRE(outputIssue(want,clip,lab.metadata(mislabeled.path),cues,true,true)==
+        L"Missing selectable default forced English track");
+
+    auto first=lab.root/L"Verified"/L"TV"/L"Harbor (2020)"/L"Season 01"/L"S01e01-First.mkv";
+    REQUIRE(plain(first));
+    auto inputs=second+L" -i "+arg(first);
+    for (auto mask:{1,2,3}) {
+        auto swapped=make(L"swap"+std::to_wstring(mask),inputs+(mask&1?L" -map 1:v":L" -map 0:v")+
+            (mask&2?L" -map 1:a":L" -map 0:a")+L" -map 0:s -map_metadata 0");
+        auto issue=decodedIssue(lab.decode(swapped,true),7000,2);
+        REQUIRE(issue==(mask&1?L"Wrong episode picture":L"Wrong episode audio"));
+    }
+    std::cout<<"Rejected truncated video, false forced label and three episode swaps\n";
+}
+void exercise(Lab& lab,const Job& job,bool grouped) {
     auto& s=lab.settings;
-    auto work=lab.root/L"Work"/job.title;
-    REQUIRE(fs::create_directory(work));
+    auto id=job.title+(job.kind==Case::Remux?L"-Colorized":L"");
+    if (job.episode) id+=L"-"+std::to_wstring(job.episode);
+    auto work=lab.root/L"Work"/id;
+    lab.tree.ensure(work);
     bool tv=job.kind==Case::Episode,hd=job.kind==Case::UHD;
     bool encode=tv || hd || job.kind==Case::SD;
-    const auto input=lab.root/L"Inputs"/(job.title+(tv?L"-S01e01e02.mkv":job.kind==Case::Remux?L".mkv":L".mp4"));
-    Text video=tv?L"color=white:s=320x180:r=10:d=18,drawbox=c=black:t=fill:enable='between(t,1,1.95)+between(t,8,8.95)+between(t,15,15.95)'":
-        hd?L"color=blue:s=3840x2160:r=10:d=3":L"testsrc2=size=320x180:rate=10:duration=3";
-    Text generate=L"-f lavfi -i "+quote(video)+L" -f lavfi -i sine=frequency=400:sample_rate=48000:duration="+
-        (tv?L"18":L"3");
-    if (tv) {
-        auto file=work/L"forced.srt";
-        std::ofstream(file)<<"1\n00:00:04,000 --> 00:00:05,000\nFirst\n\n2\n00:00:10,000 --> 00:00:11,000\nSecond\n\n";
-        generate+=L" -i "+arg(file)+L" -map 0:v -map 1:a -map 2:s -c:s srt -metadata:s:s:0 language=eng -disposition:s:0 default+forced";
-    }
-    generate+=encode?L" -c:v mpeg4 -q:v 3":L" -c:v libx264 -preset ultrafast -level:v 4.1";
-    lab.ff(generate+L" -pix_fmt yuv420p -ac 2 -c:a aac -metadata:s:a:0 language=eng -disposition:a:0 default "+arg(input));
+    const auto input=lab.root/L"Inputs"/(tv?job.title+L"-S01e01e02.mkv":id+(job.kind==Case::Remux?L".mkv":L".mp4"));
     Proposal p;
-    p.source=fingerprint(input);
+    if (tv && !lab.sharedSource.path.empty()) {
+        p.source=lab.sharedSource;
+        REQUIRE(input==p.source.path && currentVideo(p.source) && fingerprint(input).digest==p.source.digest);
+    } else {
+        Text video=tv?L"color=white:s=320x180:r=10:d=18,drawbox=c=gray:t=fill:enable='lt(t,8)',drawbox=c=black:t=fill:enable='between(t,1,1.95)+between(t,8,8.95)+between(t,15,15.95)'":
+            hd?L"color=blue:s=3840x2160:r=10:d=3":L"testsrc2=size=320x180:rate=10:duration=3";
+        Text audio=tv?L"aevalsrc=0.12*sin(2*PI*if(lt(t\\,8)\\,400\\,800)*t):s=48000:d=18":
+            L"sine=frequency=400:sample_rate=48000:duration=3";
+        Text generate=L"-f lavfi -i "+quote(video)+L" -f lavfi -i "+quote(audio);
+        if (tv) {
+            auto file=work/L"forced.srt";
+            lab.writeNew(file,"1\n00:00:03,000 --> 00:00:04,000\nFirst\n\n2\n00:00:10,000 --> 00:00:11,000\nSecond\n\n");
+            generate+=L" -i "+arg(file)+L" -map 0:v -map 1:a -map 2:s -c:s srt -metadata:s:s:0 language=eng -disposition:s:0 default+forced";
+        }
+        generate+=encode?L" -c:v mpeg4 -q:v 3":L" -c:v libx264 -preset ultrafast -level:v 4.1";
+        lab.tree.destination(input);
+        lab.ff(generate+L" -pix_fmt yuv420p -ac 2 -c:a aac -metadata:s:a:0 language=eng -disposition:a:0 default "+arg(input));
+        p.source=fingerprint(input);
+        if (tv) lab.sharedSource=p.source;
+    }
     p.seriesName=job.title;p.releaseYear=L"2020";
     if (tv) {
-        p.interval=2;p.parts=2;p.number=L"S01e02";p.seasonFolder=L"Season 01";
-        p.episodeName=L"Second";p.airYear=L"2021";
+        p.interval=job.episode;p.parts=2;p.number=L"S01e0"+std::to_wstring(job.episode);p.seasonFolder=L"Season 01";
+        p.episodeName=job.episode==1?L"First":L"Second";p.airYear=L"2021";
     }
     if (job.kind==Case::Remux) p.editionName=L"Colorized";
-    if (encode) lab.preset(tv?L"SyntheticSubs":hd?L"Synthetic1080":L"Synthetic720",hd,tv);
+    if (encode) lab.preset(work,tv?L"SyntheticSubs":hd?L"Synthetic1080":L"Synthetic720",hd,tv);
     auto source=probeVideo(p.source,s,{});
     REQUIRE(source.sound.size()==1 && source.duration>0);
-    auto plan=planEncode(p,source,s,{},!p.editionName.empty());
+    auto plan=planEncode(p,source,s,{},grouped);
     auto timing=tv?analyzeTiming(readLuma(p.source,s,{}),readCues(p.source,s,{},{}),source):Timing{};
     validatePreview(p,source,s,encode?readProfiles(s):Text{},timing,plan,{});
     Text operation=encode?L"Encode":job.kind==Case::Pass?L"Pass through":L"Remux";
@@ -254,7 +344,8 @@ void exercise(Lab& lab,const Job& job) {
     REQUIRE(!encode || plan.checks.find(L"Export checks passed")!=Text::npos);
     REQUIRE(plan.captions.size()==size_t(tv) && plan.external.empty());
     if (tv) {
-        REQUIRE(std::abs(plan.startMs-8500)<100 && std::abs(plan.endMs-15500)<100);
+        auto start=job.episode==1?1500:8500;
+        REQUIRE(std::abs(plan.startMs-start)<100 && std::abs(plan.endMs-start-7000)<100);
         REQUIRE(plan.captions[0].index==2 && plan.checks.find(L"1 cue within bounds")!=Text::npos);
     }
     const auto reserve=std::stoull(s.values.at(L"EncodeGB"))*1024*1024*1024;
@@ -263,7 +354,7 @@ void exercise(Lab& lab,const Job& job) {
     auto duration=plan.endMs-plan.startMs;
     if (encode) {
         intermediate=work/(tv?L"encoded.mkv":L"encoded.mp4");
-        REQUIRE(!fs::exists(intermediate));
+        lab.tree.destination(intermediate);
         Text trim=tv?L" --start-at seconds:"+seconds(plan.startMs)+L" --stop-at seconds:"+seconds(duration):L"";
         lab.run(L"HandBrakeCLI",L"--preset-import-file "+quote(s.values.at(L"presetFile"))+L" -Z "+quote(plan.preset)+
             L" -i "+arg(input)+L" -o "+arg(intermediate)+
@@ -280,15 +371,25 @@ void exercise(Lab& lab,const Job& job) {
     want.tags={{L"title",tv?p.episodeName:job.title},{L"date",tv?p.airYear:p.releaseYear},{L"comment",comment}};
     Text mux=L"-i "+arg(intermediate);
     if (tv) {
-        want.tags[L"show"]=p.seriesName;want.tags[L"season_number"]=L"1";want.tags[L"episode_sort"]=L"2";
+        want.tags[L"show"]=p.seriesName;want.tags[L"season_number"]=L"1";want.tags[L"episode_sort"]=std::to_wstring(job.episode);
         want.forcedEnglish.push_back({1500,2500});
         mux+=L" -ss "+seconds(plan.startMs)+L" -t "+seconds(duration)+L" -i "+arg(input);
     }
     mux+=L" -map 0:v:0 -map 0:a:0 -map_metadata -1 -map_chapters -1 -c copy -disposition:a:0 default -metadata:s:a:0 language=eng";
     if (tv) mux+=L" -map 1:2 -disposition:s:0 default+forced -metadata:s:s:0 language=eng";
     for (auto& [key,value]:want.tags) mux+=L" -metadata "+quote(key+L"="+value);
+    lab.tree.destination(candidate);
     lab.ff(mux+L" "+arg(candidate));
     auto file=fingerprint(candidate);
+    auto evidence=lab.decode(file,tv);
+    auto problem=decodedIssue(evidence,want.durationMs,job.episode);
+    if (!problem.empty()) std::wcerr<<problem<<std::endl;
+    REQUIRE(problem.empty());
+    auto gap=evidence;
+    gap.frames[1].start+=50;
+    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode).empty());
+    gap=evidence;gap.frames.back().end-=50;
+    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode).empty());
     auto clip=probeVideo(file,s,{});
     lab.audioDuration(candidate,clip);
     auto tags=lab.metadata(candidate);
@@ -300,12 +401,19 @@ void exercise(Lab& lab,const Job& job) {
     lab.ff(L"-i "+arg(candidate)+L" -map 0:v:0 -map 0:a:0 -f null -");
     if (tv) {
         auto text=lab.ff(L"-i "+arg(candidate)+L" -map 0:s:0 -c:s srt -f srt -");
-        REQUIRE(text.find("Second")!=std::string::npos && text.find("First")==std::string::npos);
-        // The fixture is solid white during this cue. A rendered subtitle
+        REQUIRE(text.find(job.episode==1?"First":"Second")!=std::string::npos);
+        REQUIRE(text.find(job.episode==1?"Second":"First")==std::string::npos);
+        // The fixture is a solid color during this cue. A rendered subtitle
         // would change the luma range of the decoded video frame.
         auto luma=lab.ff(L"-ss 2 -i "+arg(candidate)+L" -frames:v 1 -an -sn -vf "
             L"signalstats,metadata=mode=print:key=lavfi.signalstats.YMIN:file=- -f null -");
-        REQUIRE(luma.find("YMIN=235")!=std::string::npos);
+        auto minimum=Lab::measurements(luma,"lavfi.signalstats.YMIN=");
+        REQUIRE(!minimum.empty() && std::abs(minimum.front()-(job.episode==1?126:235))<=3);
+        for (auto index:{size_t(4),evidence.luma.size()-5}) {
+            auto shortened=evidence;
+            shortened.luma[index]=126;
+            REQUIRE(!decodedIssue(shortened,7000,job.episode).empty());
+        }
     }
     auto preserved=lab.packets(intermediate)==lab.packets(candidate);
     REQUIRE(preserved);
@@ -327,28 +435,37 @@ void exercise(Lab& lab,const Job& job) {
         REQUIRE(!outputIssue(want,bad,tags,cues,true,true).empty());
     }
     REQUIRE(currentVideo(p.source) && fingerprint(input).digest==p.source.digest && currentVideo(file));
-    fs::create_directories(target.parent_path());
-    publish(candidate,target);
+    lab.tree.ensure(target.parent_path());
+    publish(lab.tree,candidate,target);
     // Attempt a collision using a second disposable file. Neither file may change.
     auto other=work/L"occupied.bin";
-    std::ofstream(other)<<"collision";
+    lab.writeNew(other,"collision");
     bool rejected=false;
-    try {publish(other,target);} catch (const std::runtime_error&) {rejected=true;}
+    try {publish(lab.tree,other,target);} catch (const std::runtime_error&) {rejected=true;}
     REQUIRE(rejected && fs::file_size(other)==9 && fingerprint(target).digest==file.digest);
     std::wcout<<L"Verified "<<job.relative.wstring()<<std::endl;
+    // Negative tests consume both completed episodes, never a pending job.
+    if (job.episode==2) rejectInvalidOutputs(lab,work,target,want);
 }
 }
 int wmain(int argc,wchar_t** argv) try {
     REQUIRE(argc==4);
     Lab lab(argv);
     int failures=0;
-    for (const Job& job:std::vector<Job>{
+    const std::vector<Job> jobs{
         {Case::Pass,L"Sunrise",L"Movie/Sunrise (2020).mp4",320,180},
+        {Case::Remux,L"Rain",L"Movie/Rain (2020).mp4",320,180},
+        {Case::Pass,L"River",L"Movie/River (2020)/River (2020).mp4",320,180},
         {Case::Remux,L"River",L"Movie/River (2020)/Other/Colorized - River (2020).mp4",320,180},
         {Case::SD,L"Sea",L"Movie/Sea (2020).mp4",320,180},
         {Case::UHD,L"Sky",L"Movie/Sky (2020).mp4",1920,1080},
-        {Case::Episode,L"Harbor",L"TV/Harbor (2020)/Season 01/S01e02-Second.mkv",320,180}}) {
-        try {exercise(lab,job);}
+        {Case::Episode,L"Harbor",L"TV/Harbor (2020)/Season 01/S01e01-First.mkv",320,180,1},
+        {Case::Episode,L"Harbor",L"TV/Harbor (2020)/Season 01/S01e02-Second.mkv",320,180,2}};
+    std::map<Text,std::set<Text>> editions;
+    for (auto& job:jobs) if (!job.episode)
+        editions[job.title].insert(job.kind==Case::Remux?L"Colorized":L"");
+    for (auto& job:jobs) {
+        try {exercise(lab,job,editions[job.title].size()>1);}
         catch (const std::exception& e) {++failures;std::cerr<<e.what()<<std::endl;}
     }
     return failures?1:0;

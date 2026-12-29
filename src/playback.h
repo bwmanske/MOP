@@ -12,6 +12,7 @@ struct StreamInfo {
     long long durationMs=0;
     std::optional<long long> startMs;
     int sampleRate=0;
+    bool forcedDisposition=false; // Actual container flag, independent of title-based inference.
 };
 struct Clip {
     long long duration=0;

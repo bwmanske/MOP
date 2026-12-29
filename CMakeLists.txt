@@ -26,6 +26,10 @@ if(BUILD_TESTING)
     find_program(MOP_HANDBRAKE HandBrakeCLI HINTS "$ENV{ProgramFiles}/HandBrake" REQUIRED)
     find_program(MOP_FFMPEG ffmpeg REQUIRED)
     find_program(MOP_FFPROBE ffprobe REQUIRED)
+    add_executable(fixture_tree_tests tests/fixture_tree_tests.cpp)
+    add_test(NAME fixture_isolation COMMAND "${CMAKE_COMMAND}" -E env
+      "MOP_TEST_BINARY=$<TARGET_FILE:fixture_tree_tests>"
+      powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
     add_executable(synthetic_processing tests/synthetic_processing.cpp src/output_checks.cpp)
     target_link_libraries(synthetic_processing PRIVATE storage)
     target_compile_definitions(synthetic_processing PRIVATE MOP_TEST_ROOT=L"${CMAKE_CURRENT_BINARY_DIR}")

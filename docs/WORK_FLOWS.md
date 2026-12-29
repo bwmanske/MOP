@@ -182,8 +182,9 @@ The validation results remain simulations. This screen cannot encode, move or qu
 
 1. Follow [the synthetic test instructions](../README.md#review-phase-11) in a dedicated local build directory. This is separate from the desktop Encoding screen.
 2. Open the new `synthetic-{GUID}` directory. `Inputs` contains generated media. `Work` contains presets, intermediate files and diagnostic logs. Treat this entire directory as private.
-3. Inspect `Verified/Movie` for the unchanged-stream movie, colorized remux, SD encode and 1080p downscale. Inspect `Verified/TV` for episode two. It should last approximately seven seconds. Enable subtitles to see “Second” at about 1.5 seconds. Disable them to check the white image.
-4. A failed case reports an error and leaves its work outside `Verified`. The remaining cases continue. Each run uses a new directory and leaves earlier results intact.
+3. Inspect `Verified/Movie` for six movies. Rain is a standalone colorized copy with the primary filename. River has a theatrical copy and a colorized copy under `Other`. Sunrise, Sea and Sky exercise pass-through, SD preservation and downscaling.
+4. Inspect `Verified/TV` for two seven-second episodes from one source. Each has half a second of black at both ends. The first has a gray image and a lower tone. The second has a white image and a higher tone. Toggle subtitles to check “First” or “Second” at about 1.5 seconds.
+5. Deliberately invalid samples remain under `Work`. A failed case reports an error and leaves its work outside `Verified`. The remaining cases continue. Each run uses a new directory and leaves earlier results intact.
 
 ### Future live workflow
 

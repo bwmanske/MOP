@@ -116,11 +116,11 @@ Use a dedicated local build directory outside the checkout. The optional test re
 ```powershell
 $build = Join-Path $env:TEMP "MOP-Phase11"
 cmake -S . -B $build -A x64 -DMOP_SYNTHETIC_PROCESSING=ON
-cmake --build $build --config Release --target synthetic_processing
-ctest --test-dir $build -C Release -R "^synthetic_processing$" --output-on-failure
+cmake --build $build --config Release --target synthetic_processing fixture_tree_tests
+ctest --test-dir $build -C Release -R "^(synthetic_processing|fixture_isolation)$" --output-on-failure
 ```
 
-This opt-in test creates real outputs only from generated inputs. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
+The isolation test checks directory replacement, junctions and path escapes. The processing test creates eight verified outputs from generated inputs and rejects truncated video, swapped episode content and an incorrectly flagged subtitle track. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
 
 ## Review Phase 10
 
