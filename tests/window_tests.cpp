@@ -277,9 +277,11 @@ void testActivityAndReview(const fs::path& exe,Settings settings) {
         // Windows can briefly expose an empty path while checking the
         // destination. Wait for the atomic export before reading it.
         for (int i=0;i<150;++i) {
-            std::error_code ec;
-            auto size=fs::file_size(exported,ec);
-            if (!ec && size>0) break;
+            try {
+                if (load(exported)==settings) break;
+            } catch (const std::exception&) {
+                // The dialog's probe file can be locked while Windows replaces it.
+            }
             Sleep(20);
         }
         CHECK(fs::exists(exported) && load(exported)==settings);
@@ -672,6 +674,13 @@ int wmain(int argc,wchar_t** argv) try {
         CHECK(SendDlgItemMessageW(h,319,LB_GETCOUNT,0,0)==1);
         RECT original{};
         CHECK(GetWindowRect(GetDlgItem(h,500),&original));
+        click(h,205);
+        CHECK(GetDlgItem(h,512) && GetDlgItem(h,513));
+        auto exportPath=dir/L"Profiles.json";
+        CHECK(SendDlgItemMessageW(h,512,WM_SETTEXT,0,LPARAM(exportPath.c_str())));
+        click(h,201);click(h,205);
+        CHECK(controlText(h,512)==exportPath.wstring());
+        click(h,301);
         // Try to reuse the running Data Folder and portable settings folder.
         click(h,207);
         CHECK(SendDlgItemMessageW(h,500,WM_SETTEXT,0,LPARAM((dir.parent_path()/L"OtherData").c_str())));
@@ -728,7 +737,9 @@ int wmain(int argc,wchar_t** argv) try {
         dialog=first.find(L"#32770");
         PostMessageW(dialog,WM_COMMAND,IDYES,0);
         for (int i=0;i<100 && IsWindow(dialog);++i) Sleep(20);
-        SendMessageW(h,WM_NULL,0,0);
+        // Closing the modal prompt precedes publishing the updated settings.
+        // Wait for that state transition, even if other UI messages arrive first.
+        for (int i=0;i<150 && controlText(h,320)!=L"LIVE MODE";++i) Sleep(20);
         CHECK(!load(config).on(L"dry"));
         PostMessageW(h,WM_CLOSE,0,0);
         first.wait();

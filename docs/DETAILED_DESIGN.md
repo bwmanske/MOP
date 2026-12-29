@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–8 are approved and merged. Phase 9 is authorized. Phase 10 requires separate explicit approval.
+**Phase**  Phases 1–9 are approved and merged. Phase 10 is authorized. Phase 11 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -247,6 +247,18 @@ Preview the eligible operation subject to review. Track numbers refer to input s
 Decode escaped FFprobe compact fields before classifying stream labels. Check language codes against Windows locale data and common bibliographic aliases. Unrecognized codes require review. Reject conflicting subtitle coverage evidence and keep anime forced translations selectable without overriding the Signs and Songs default. For MP4 pass-through require a matching extension and a recognized MP4 major brand. A shared QuickTime demuxer name alone is insufficient.
 
 **Phase 9 validation.** All 15 Release tests passed with the synthetic FFprobe check enabled. The desktop test opened a populated queue, ran preflight, paused the queue and verified the saved preference and source timestamp. No staging or output folder appeared in the preview fixture. Additional comparison and playback checks passed with generated media. No production library or live provider was used. After the seven corrections the full suite passed again. Real FFprobe checks used synthetic files with an escaped commentary label and MOV and MP4 containers. The Dry Run audit compared directory entries, file SHA-256 values and modification times before and after preview operations, including cancellation. The deliberate source revision used for rescan testing had its own baseline. Simulated events remained separate from live transfers.
+
+### Phase 10 Dry Run validation
+
+Settings version 3 adds an optional UTF-8 HandBrake preset export path. Earlier versions open with the field blank. The queue reads a bounded export on each run and requires one exact preset name across folders. Check the H.264 encoder, Level 4.1, wrapper, size limits, upscaling, SD crop policy, audio encoder and subtitle burn settings. Missing or ambiguous evidence requires review. HandBrakeCLI is never launched. Only a future execution check can confirm effective output options.
+
+Use the selected stream indices for validation. Compare codecs, sampled pixel format, channel information, target wrapper and available stream durations. An audio length difference over one second prompts review. For each selected subtitle stream, inspect packet starts and durations relative to the program start. Flag missing, unordered or out-of-range timestamps, cues crossing the proposed boundaries and intervals containing no cues. A single matching external candidate is checked against its own timeline. Review language and synchronization separately.
+
+For television, decode locally with FFmpeg once per distinct source and capture frame timestamps and average luma on standard output. Use an initial 8-bit luma threshold of 22 on a reduced frame. Require one more black interval than the number of episodes and map using the original episode position. Propose half a second of black when available or the darkest observed frame otherwise. An incomplete decode, extra transitions or invalid interval needs review. Even a plausible interval remains a candidate for story review. The threshold and duration tolerances are implementation assumptions for validation.
+
+For each output, use the greater of input bytes and available average bitrate estimates for the source duration, then include external subtitle bytes and a 10% allowance. Aggregate by output volume, use the lowest observed available capacity and preserve the configured reserve. This deliberately budgets an entire input per selected episode. Constant quality, variable bitrate and changing quotas make the estimates uncertain. No disk allocation occurs.
+
+Publish results in the existing simulated queue transaction. Cancellation discards incomplete checks. Reuse the previous schema and invalidate earlier preview results when the new planning context is first loaded.
 
 ### Full processing workflow
 

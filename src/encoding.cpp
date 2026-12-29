@@ -88,6 +88,7 @@ void externalTrack(const Proposal& p,bool dialogue,EncodePreview& plan) {
         plan.hold(dialogue?L"Need full English dialogue subtitles.":L"Need English translations for foreign passages.");
         plan.subtitles=L"Required English track missing";
     } else {
+        if (matches.size()==1) plan.external=(file.parent_path()/matches.front()).wstring();
         plan.subtitles=matches.size()==1?L"External candidate (default) "+matches.front():L"Choose one external track";
         plan.hold(dialogue?L"Verify external full English dialogue and sync.":L"Verify external forced translations and sync.");
         if (matches.size()>1) for (auto& name:matches) plan.hold(name);
@@ -129,6 +130,7 @@ bool subtitles(const Proposal& p,const Clip& clip,const PreviewOptions& opt,bool
         if (!plan.subtitles.empty()) plan.subtitles+=L", ";
         plan.subtitles+=describe(*t)+(t->full?L" dialogue":L"")+(t->signs?L" signs/songs":L"")+
             (t->sdh?L" SDH":L"")+(t->forced?L" forced":L"")+(t==primary?L" (default)":L"");
+        plan.captions.push_back(*t);
         ++retained;
         if ((t==primary)!=t->preferred) unchanged=false;
     }
@@ -190,13 +192,21 @@ EncodePreview planEncode(const Proposal& p,const Clip& clip,const Settings& sett
     }
     if (clip.burnInHint) plan.hold(L"Review possible burned-in subtitles.");
     auto selected=audio(clip,opt,plan);
+    if (selected) plan.sound=*selected;
     bool dialogue=selected && !english(selected->language) && !opt.silent;
     bool unchanged=subtitles(p,clip,opt,dialogue,plan);
-    bool mkv=!plan.subtitles.empty();
+    bool mkv=plan.mkv=!plan.subtitles.empty();
     destination(p,settings,grouped,mkv,plan);
-    bool small=opt.cartoon || (height<=720 && width<=1280);
+    bool small=plan.limit720=opt.cartoon || (height<=720 && width<=1280);
     bool shrink=height>(small?720:1080) || width>(small?1280:1920);
-    bool copy=!p.parts && !shrink && clip.codec==L"h264" && clip.level>0 && clip.level<=41;
+    bool compatible=!selected || selected->codec==L"aac" || selected->codec==L"ac3" ||
+        selected->codec==L"eac3" || selected->codec==L"mp3" ||
+        (mkv && (selected->codec==L"flac" || selected->codec==L"dts" || selected->codec==L"opus"));
+    if (!compatible) plan.hold(L"Audio stream copy unverified for this container. Check the preset audio conversion.");
+    bool pixelCopy=clip.pixels.empty() || clip.pixels==L"yuv420p" || clip.pixels==L"yuvj420p";
+    if (clip.codec==L"h264" && !pixelCopy) plan.hold(L"Check pixel format and bit depth before copying H.264.");
+    bool copy=pixelCopy && compatible && !p.parts && !shrink && clip.codec==L"h264" && clip.level>0 && clip.level<=41;
+    plan.encode=!copy;
     auto ext=fs::path(p.source.path).extension().wstring();
     bool wrapperMatches=_wcsicmp(ext.c_str(),mkv?L".mkv":L".mp4")==0 && clip.container==(mkv?L"mkv":L"mp4");
     bool same=wrapperMatches && unchanged &&
@@ -208,7 +218,7 @@ EncodePreview planEncode(const Proposal& p,const Clip& clip,const Settings& sett
         if (mkv && plan.subtitles.find(L"mov_text")!=Text::npos) plan.hold(L"Check subtitle conversion for selectable MKV playback.");
         if (!same && toolStatus(settings.values.at(L"FFmpeg"),L"FFmpeg")!=L"Available")
             plan.hold(L"FFmpeg unavailable for remux.");
-        if (selected) plan.hold(L"Verify audio compatibility with target and preset before stream copy.");
+        if (clip.pixels.empty()) plan.hold(L"Confirm source pixel format before stream copy.");
         plan.preset=L"No video encode";
     } else {
         plan.operation=L"Encode H.264 Level 4.1";
@@ -217,7 +227,7 @@ EncodePreview planEncode(const Proposal& p,const Clip& clip,const Settings& sett
         if (plan.preset.empty()) {plan.preset=L"Configure "+key;plan.hold(plan.preset+L" in Settings.");}
         if (toolStatus(settings.values.at(L"HandBrakeCLI"),L"HandBrakeCLI")!=L"Available")
             plan.hold(L"HandBrakeCLI unavailable.");
-        plan.hold(L"Confirm effective preset, audio, dimensions and disabled subtitle burn-in.");
+        if (settings.values.at(L"presetFile").empty()) plan.hold(L"Choose an exported preset file in Encoding settings.");
     }
     plan.operation+=shrink?(small?L" · fit 720p":L" · fit 1080p"):L" · preserve "+std::to_wstring(width)+L"×"+std::to_wstring(height);
     if (!mkv) plan.subtitles=L"None";

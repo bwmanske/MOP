@@ -1,5 +1,6 @@
 #include "storage.h"
 #include "playback.h"
+#include "preflight.h"
 #include <future>
 #include <mutex>
 #include <chrono>
@@ -284,10 +285,10 @@ void installPreviewContext(Db& db) {
 // Length framing lets paths and preset names contain punctuation. Only persist
 // inputs that affect planning, never provider credentials or unrelated fields.
 Text previewContext(const Settings& s) {
-    Text result;
+    Text result=L"phase10/";
     auto append=[&](const Text& value) {result+=std::to_wstring(value.size())+L":"+value;};
     for (auto key:{L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",
-                   L"HandBrakeCLI",L"FFprobe",L"FFmpeg",L"Movie",L"TV",L"hardware",
+                   L"presetFile",L"HandBrakeCLI",L"FFprobe",L"FFmpeg",L"Movie",L"TV",L"hardware",
                    L"exclude",L"temporary",L"stable",L"accept",L"recommend",L"candidate"}) {
         append(key);
         append(s.values.at(key));
@@ -2502,6 +2503,8 @@ Text Storage::preflight(const Canceled& stop) {
         valid.emplace(j.key,&p);
         if (!p.parts) editions[p.group].insert(p.editionName);
     }
+    auto profiles=readProfiles(active);
+    std::map<Text,Timing> timing;
     std::map<Text,Clip> clips;
     std::map<Text,EncodePreview> plans;
     std::map<Text,int> outputs;
@@ -2511,13 +2514,25 @@ Text Storage::preflight(const Canceled& stop) {
         if (!valid.count(j.key)) {plan.hold(L"Source or identification changed. Recheck Coverage.");continue;}
         auto& p=*valid.at(j.key);
         auto [it,first]=clips.try_emplace(j.source);
-        if (first) it->second=probeVideo(p.source,active,stop);
+        if (first) {
+            auto& clip=it->second;
+            clip=probeVideo(p.source,active,stop);
+            if (clip.duration>0) {
+                auto frames=p.parts?readLuma(p.source,active,stop):std::string{};
+                checkCoverageStop(stop);
+                auto packets=clip.captions.empty()?std::string{}:readCues(p.source,active,{},stop);
+                timing[j.source]=analyzeTiming(frames,packets,clip);
+            }
+        }
         plan=planEncode(p,it->second,active,j.options,!p.parts &&
             editions.at(p.group).size()>1);
+        validatePreview(p,it->second,active,profiles,timing[j.source],plan,stop);
         if (!plan.output.empty()) ++outputs[locationIdentity(plan.output)];
         std::error_code ec;
         if (fs::exists(j.stage,ec) || ec) plan.hold(L"Staging destination occupied or unavailable.");
     }
+    checkCoverageStop(stop);
+    checkDestinations(plans,active);
     Transaction tx(*state);
     int held=0;
     for (auto& j:queue.jobs) {
@@ -2529,7 +2544,7 @@ Text Storage::preflight(const Canceled& stop) {
             plan.hold(L"Source changed during preflight. Rescan.");
         Text summary=plan.operation.empty()?L"No stream plan":plan.operation+L" · "+plan.preset+
             L"\r\nAudio   "+plan.audio+L"\r\nSubtitles   "+plan.subtitles+L"\r\nTitle and year   "+plan.metadata;
-        summary+=L"\r\n"+plan.timeline;
+        summary+=L"\r\n"+plan.timeline+plan.checks;
         Query save(*state,"UPDATE encode_previews SET output=?,summary=?,review=? WHERE plan_key=?");
         save.bind(1,plan.output);save.bind(2,summary);save.bind(3,plan.review);save.bind(4,j.key);save.row();
         if (!plan.review.empty()) ++held;
@@ -2753,7 +2768,7 @@ void Storage::titleSettings(const Settings& settings) {
         state->exec("DELETE FROM preview_context");
         state->exec("UPDATE metadata SET revision=revision+1 WHERE id=1");
     }
-    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"hardware",L"HandBrakeCLI",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
+    for (auto key:{L"accept",L"recommend",L"candidate",L"high",L"probable",L"possible",L"exclude",L"temporary",L"stable",L"dry",L"Movie",L"TV",L"TVGB",L"MovieGB",L"FFmpeg",L"FFprobe",L"Encode",L"EncodeGB",L"720p",L"1080p",L"720p-Subs",L"1080p-Subs",L"hardware",L"presetFile",L"HandBrakeCLI",L"Quarantine",L"cpu",L"bandwidth",L"hours",L"peak"})
         active.values[key]=settings.values.at(key);
     refreshAssessments();
     if (tx) tx->commit();

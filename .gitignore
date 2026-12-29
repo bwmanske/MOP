@@ -64,3 +64,6 @@
 !/src/encoding.cpp
 !/src/encoding.h
 !/tests/encoding_tests.cpp
+!/src/preflight.h
+!/src/preflight.cpp
+!/tests/preflight_tests.cpp

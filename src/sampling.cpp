@@ -1,4 +1,5 @@
 #include "playback.h"
+#include "preflight.h"
 #include <algorithm>
 #include <cmath>
 #include <sstream>
@@ -53,7 +54,8 @@ std::string capture(const Text& app,const Text& args,const Canceled& stop,size_t
         } else if (WaitForSingleObject(proc.h,limit>262144?1:15)==WAIT_OBJECT_0) {
             if (PeekNamedPipe(reader.h,nullptr,0,nullptr,&bytes,nullptr) && bytes) continue;
             DWORD code=1;
-            return GetExitCodeProcess(proc.h,&code) && !code?out:std::string{};
+            if (!GetExitCodeProcess(proc.h,&code) || code || out.size()>limit) return {};
+            return out;
         }
     }
 }
@@ -107,11 +109,35 @@ bool currentVideo(const Copy& c) {
         o.physical=id.substr(2,id.find(L'\\',2)-2)+L"/"+o.physical;
     return o.physical==c.physical && o.changeTicks==c.changed && o.singleLink;
 }
+// Phase 10 uses fixed filters and stdout only. Decode every frame for VFR timing.
+std::string readLuma(const Copy& c,const Settings& s,const Canceled& stop) {
+    auto app=s.values.at(L"FFmpeg");
+    if (!s.on(L"dry") || toolStatus(app,L"FFmpeg")!=L"Available" || !currentVideo(c)) return {};
+    auto data=capture(app,L"-nostdin -xerror -threads 1"+inputFor(c)+
+        L" -map 0:V:0 -an -sn -dn -vf scale=32:18,format=yuv420p,signalstats,"
+        L"metadata=mode=print:key=lavfi.signalstats.YAVG:file=- -f null -",stop,64*1024*1024);
+    return currentVideo(c)?data:std::string{};
+}
+std::string readCues(const Copy& c,const Settings& s,const Text& external,const Canceled& stop) {
+    auto app=s.values.at(L"FFprobe");
+    if (!s.on(L"dry") || toolStatus(app,L"FFprobe")!=L"Available" || !currentVideo(c)) return {};
+    Text input=inputFor(c);
+    if (!external.empty()) {
+        auto path=fs::path(external);
+        auto attr=GetFileAttributesW(external.c_str());
+        if (path.parent_path()!=fs::path(c.path).parent_path() || external.find(L'"')!=Text::npos ||
+            attr==INVALID_FILE_ATTRIBUTES || (attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))) return {};
+        input=L" -protocol_whitelist file -format_whitelist srt,ass,webvtt,sup,microdvd -i \""+external+L"\"";
+    }
+    auto data=capture(app,L"-select_streams s -show_entries packet=stream_index,pts_time,duration_time -of csv=p=0"+input,
+                      stop,8*1024*1024);
+    return currentVideo(c)?data:std::string{};
+}
 Clip probeVideo(const Copy& copy,const Settings& settings,const Canceled& stop) {
     const auto& probe=settings.values.at(L"FFprobe");
     if (toolStatus(probe,L"FFprobe")!=L"Available" || !currentVideo(copy)) return {};
     auto input=inputFor(copy);
-    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
+    auto data=capture(probe,L"-show_entries format=duration,start_time,format_name:format_tags=major_brand:stream=index,level,pix_fmt,duration,avg_frame_rate,codec_type,codec_name,width,height,channels,channel_layout,bit_rate:"
         L"stream_disposition=default,original,hearing_impaired,comment,visual_impaired,clean_effects,descriptions,forced,attached_pic:stream_tags=language,title,BPS,BPS-eng -of compact"+input,stop);
     if ((stop && stop()) || !currentVideo(copy)) return {};
     return streamDetails(data,copy.bytes);
@@ -141,6 +167,7 @@ Clip streamDetails(const std::string& data,long long bytes) {
         bool english=lang==L"eng" || lang==L"en";
         if (type==L"video" && value(line,"attached_pic")!=L"1") ++v.videos;
         if (type==L"video" && video.empty() && value(line,"attached_pic")!=L"1") {
+            v.pixels=value(line,"pix_fmt");
             v.codec=codec; v.level=_wtoi(value(line,"level").c_str());
             v.fpsMilli=frameRate(line);
             videoDuration=wcstod(value(line,"duration").c_str(),nullptr);
@@ -186,6 +213,8 @@ Clip streamDetails(const std::string& data,long long bytes) {
                 has("effects only") || has("music and effects") || has("music effects") || has(" m e ");
             int channels=_wtoi(value(line,"channels").c_str());
             stream.channels=channels;
+            double length=wcstod(value(line,"duration").c_str(),nullptr);
+            if (length>0 && length<86400) stream.durationMs=std::llround(length*1000);
             stream.layout=value(line,"channel_layout");
             stream.bitrate=_wtoi64(value(line,"bit_rate").c_str());
             if (stream.bitrate<=0) stream.bitrate=_wtoi64(value(line,"BPS").c_str());

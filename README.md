@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–8 are complete. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 tested MOP against isolated copies of representative media. Phase 9 adds a persistent Dry Run queue for reviewing proposed encodes, tracks, output names and preflight issues. Live encoding and quarantine are deferred. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
+Phases 1–9 are complete. Phase 10 adds read-only validation of preset exports, streams, timestamps, proposed cuts and free space. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 tested MOP against isolated copies of representative media. Phase 9 adds a persistent Dry Run queue for reviewing proposed encodes, tracks, output names and preflight issues. Live encoding and quarantine are deferred. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
 ## Build and test
 
@@ -33,7 +33,7 @@ The tests use synthetic data. The junction test requires a local NTFS build fold
 - **Review live mode** requires confirmation and saves the mode separately. The mode banner stays fixed when scrolling. **Switch to Dry Run** works even when folders overlap. During staging, interrupt the transfer or wait for it to finish. The banner stays in Live mode until writes stop. MOP opens conflicting startup settings in Dry Run so you can correct them in Locations. If the mode cannot be saved, a warning explains that protection applies to this session only. Imports preserve the current mode. **Start with Windows** is a separate per-user Windows change requiring confirmation. It is excluded from imports and exports.
 - Settings use a versioned UTF-16 file named `MOP.settings` beside the executable, with a per-user fallback in `%APPDATA%\MediaOrganizer` for read-only installations. **Recovery** shows its location. Keep exports private because they include folder and tool paths. Export to a new filename.
 - **Encoding** checks local Windows executable format and expected filenames without running utilities. Non-local tools remain unchecked. Availability does not establish version or preset compatibility.
-- Version 1 settings load with the temporary path blank. Saving uses version 2. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
+- Version 1 settings load with the temporary path blank. Versions 1 and 2 load with the preset export path blank. Saving uses version 3. If startup settings cannot be read, retry, exit, restore an export or choose defaults. Replacement requires confirmation, preserves a backup beside the original and starts in Dry Run.
 - Services display environment variable presence only. Use synthetic paths for review. No service requests, continuous monitoring, transfers, encoding or shutdown are active.
 
 ## Review Phase 2
@@ -108,6 +108,20 @@ Use only isolated fixtures. **Live mode can move originals.** In **Library → C
 Configure FFprobe and FFmpeg for staging checks. MOP checks for associated temporary downloads and samples the video and audio before moving the original. A locked file waits. A missing partial restarts within the retry budget. A changed destination folder requires review.
 
 Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
+
+## Review Phase 10
+
+Follow the [Dry Run validation walkthrough](docs/WORK_FLOWS.md#phase-10-dry-run-validation). Supply an exported HandBrake preset JSON file in Settings → Encoding. Keep the export private. The application reads the export and uses FFprobe and FFmpeg for analysis. It never starts HandBrake from this workflow.
+
+For the optional generated timing test, use an isolated Release build folder. These commands generate a synthetic video with three black intervals and run the tests against it. The test creates its own temporary preset and subtitle fixtures.
+
+```powershell
+ffmpeg -nostdin -v error -n -f lavfi -i "color=white:s=320x180:r=10:d=36,drawbox=c=black:t=fill:enable='between(t,2,2.95)+between(t,17,17.95)+between(t,32,32.95)'" -f lavfi -i sine=frequency=400 -t 36 -c:v mpeg4 -c:a aac -metadata:s:a:0 language=eng synthetic.mkv
+$env:MOP_PHASE10_FFMPEG = (Get-Command ffmpeg.exe).Source
+$env:MOP_SYNTHETIC_PROBE = (Get-Command ffprobe.exe).Source
+ctest -C Release -R "dry_preflight|encoding_preview" --output-on-failure
+Remove-Item Env:MOP_PHASE10_FFMPEG, Env:MOP_SYNTHETIC_PROBE
+```
 
 ## Review Phase 9
 

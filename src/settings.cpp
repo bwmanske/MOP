@@ -191,6 +191,7 @@ Settings defaults(bool detectTools) {
     }
     for (auto tool : {L"HandBrakeCLI",L"FFmpeg",L"FFprobe"})
         s.values[tool] = detectTools ? detect(Text(tool)+L".exe") : Text{};
+    s.values[L"presetFile"]=L"";
     for (auto preset : {L"720p",L"1080p",L"720p-Subs",L"1080p-Subs"})
         s.values[preset] = L"";
     return s;
@@ -233,6 +234,9 @@ static Text checkSettings(const Settings& s, bool checkOverlap) {
     for (auto k : {L"HandBrakeCLI",L"FFmpeg",L"FFprobe",L"player"})
         if (!v.at(k).empty() && (!isPath(v.at(k)) || upper(fs::path(v.at(k)).extension())!=L".EXE"))
             return Text(k)+L" needs a full executable path or a blank field.";
+    auto& presets=v.at(L"presetFile");
+    if (!presets.empty() && (!isPath(presets) || upper(fs::path(presets).extension())!=L".JSON"))
+        return L"Choose a HandBrake preset JSON file or leave the field blank.";
     if (!isPath(v.at(L"data"))) return L"Enter a full Data Folder path.";
     if (!validHours(v.at(L"hours"))) return L"Use distinct hours such as 08-18.";
     std::set<Text> hosts;
@@ -308,11 +312,13 @@ Settings readStartup(const fs::path& path) {
     Text line;
     require(bool(std::getline(lines,line)));
     const bool legacy=line==L"\uFEFFMOP 1";
-    require(legacy || line==L"\uFEFFMOP 2");
+    const bool older=legacy || line==L"\uFEFFMOP 2";
+    require(older || line==L"\uFEFFMOP 3");
     Settings s;
     Fields* fields=&s.values;
     while (std::getline(lines,line)) {
         if (line==L"END") {
+            if (older) require(s.values.emplace(L"presetFile",L"").second);
             if (legacy) require(s.values.emplace(L"temporary",L"").second);
             require(lines.peek()==WEOF && checkSettings(s,false).empty());
             return s;
@@ -335,7 +341,7 @@ Settings load(const fs::path& path) {
 }
 static void writeSettings(const fs::path& path, const Settings& s, bool replace) {
     require(outsideMedia(s,path));
-    Text raw=L"\uFEFFMOP 2\n";
+    Text raw=L"\uFEFFMOP 3\n";
     auto write=[&](const Fields& fields) {
         for (auto& [key,value] : fields) raw+=key+L"="+value+L"\n";
     };

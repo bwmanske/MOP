@@ -8,6 +8,7 @@ struct StreamInfo {
     Text language,codec,layout;
     bool excluded=false,forced=false,full=false,signs=false,sdh=false;
     bool preferred=false,original=false,ambiguous=false;
+    long long durationMs=0;
 };
 struct Clip {
     long long duration=0;
@@ -16,7 +17,7 @@ struct Clip {
     bool audio=false;
     Quality quality;
     int fpsMilli=0;
-    Text codec,container;
+    Text codec,container,pixels;
     int level=0,videos=0;
     bool burnInHint=false;
     std::vector<StreamInfo> sound,captions;

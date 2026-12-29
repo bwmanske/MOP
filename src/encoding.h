@@ -10,6 +10,12 @@ struct PreviewOptions {
 };
 struct EncodePreview {
     Text output,operation,preset,audio,subtitles,timeline,metadata,review;
+    Text checks,external;
+    std::vector<StreamInfo> captions;
+    StreamInfo sound;
+    bool encode=false,limit720=false,mkv=false;
+    long long startMs=0,endMs=0;
+    unsigned long long estimate=0;
     void hold(const Text&);
 };
 EncodePreview planEncode(const Proposal&,const Clip&,const Settings&,const PreviewOptions&,bool grouped);

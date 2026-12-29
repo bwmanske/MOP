@@ -70,14 +70,14 @@ bool changeStartup() {
     }
     return old==startupCommand() && RegDeleteKeyValueW(HKEY_CURRENT_USER,runKey,L"MOP")==ERROR_SUCCESS;
 }
-Text browse(HWND owner,bool file) {
+Text browse(HWND owner,bool file,bool json=false) {
     IFileOpenDialog* dlg=nullptr;
     Text path;
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dlg)))) {
         DWORD flags=0;
         dlg->GetOptions(&flags);
         dlg->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT|(file?FOS_FILEMUSTEXIST:FOS_PICKFOLDERS));
-        COMDLG_FILTERSPEC filter{L"Applications",L"*.exe"};
+        COMDLG_FILTERSPEC filter{json?L"HandBrake presets":L"Applications",json?L"*.json":L"*.exe"};
         if (file) dlg->SetFileTypes(1,&filter);
         IShellItem* item=nullptr;
         if (SUCCEEDED(dlg->Show(owner)) && SUCCEEDED(dlg->GetResult(&item))) {
@@ -1054,7 +1054,7 @@ struct Window {
             child(EarlierPreview,L"Earlier",355,548,108,35);
             child(LaterPreview,L"Later",474,548,108,35);
             child(RemovePreview,L"Remove preview",594,548,180,35);
-            label(202,601,w-239,L"Saved snapshot   ·   Repeat preflight after changes. Short uses the 720p cartoon preset.",Body,Muted);
+            label(202,601,w-239,L"Saved snapshot   ·   Repeat preflight after file or preset changes. Short uses the 720p preset.",Body,Muted);
         } catch (...) {label(202,145,w-245,L"Cannot read previews. Check database access.",Bold,Warning);}
     }
     void previewAction(int id) {
@@ -1065,7 +1065,7 @@ struct Window {
         if (id==Preflight) {
             stopTitles=false;
             running=id;
-            storageStatus=L"Checking sources, tracks and destinations…";
+            storageStatus=L"Checking presets, streams, cut points, subtitles and space…";
             task=std::async(std::launch::async,[this]{return storage->preflight([this]{return stopTitles.load();});});
             SetTimer(hwnd,4,200,nullptr);
         } else if (id==PausePreviews)
@@ -1725,8 +1725,9 @@ struct Window {
             pair(351,L"720p preset",L"720p",L"1080p preset",L"1080p");
             pair(414,L"720p subtitle preset",L"720p-Subs",L"1080p subtitle preset",L"1080p-Subs");
             field(L"Concurrent encodes",v.at(L"jobs"),487,220,third);
-            toggle(L"Hardware acceleration",v.at(L"hardware"),240+third,513,third);
-            child(Detect,L"Check / find tools",260+2*third,513,third,35);
+            toggle(L"Hardware acceleration",v.at(L"hardware"),240+third,505,third);
+            child(Detect,L"Check / find tools",260+2*third,505,third,35);
+            field(L"Exported HandBrake presets (.json)   /   Read only",v.at(L"presetFile"),545,220,0,2);
             break;
         }
         case Services: {
@@ -1844,7 +1845,7 @@ struct Window {
         }
         box(174,h-36,w-174,36,Surface);
         label(196,h-33,w-450,scanning?L"Scanning     /     Open Library for progress and pause":busy()?L"Working     /     Database operation in progress":L"Idle     /     No active jobs",Body,Muted);
-        label(w-200,h-33,185,L"Phase 9   ·   Plans",Body,Muted);
+        label(w-200,h-33,185,L"Phase 10   ·   Checks",Body,Muted);
         int left=GetScrollPos(hwnd,SB_HORZ), top=GetScrollPos(hwnd,SB_VERT);
         xOffset=yOffset=0;
         scroll(SB_HORZ,left);
@@ -2150,7 +2151,7 @@ struct Window {
             auto b=bindings.at(id);
             if ((b.edit || b.toggle) && code!=BN_CLICKED) return;
             if (b.edit) {
-                auto result=browse(hwnd,b.file);
+                auto result=browse(hwnd,b.file,bindings.at(b.edit).value==&draft.values.at(L"presetFile"));
                 if (!result.empty()) SetDlgItemTextW(hwnd,b.edit,result.c_str());
             } else if (b.toggle) {
                 *b.value=*b.value==L"1"?L"0":L"1";

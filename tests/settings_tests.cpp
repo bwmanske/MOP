@@ -76,10 +76,15 @@ int wmain(int argc,wchar_t** argv) {
     // A v1 file has no dedicated temporary folder. Upgrade it in memory.
     Text old(size_t(fs::file_size(local)/2),0);
     std::ifstream(local,std::ios::binary).read(reinterpret_cast<char*>(old.data()),old.size()*2);
+    old.replace(old.find(L"MOP 3"),5,L"MOP 2");
+    old.erase(old.find(L"presetFile=\n"),12);
+    std::ofstream(local,std::ios::binary).write(reinterpret_cast<const char*>(old.data()),old.size()*2);
+    CHECK(load(local)==s);
     old.replace(old.find(L"MOP 2"),5,L"MOP 1");
     old.erase(old.find(L"temporary=\n"),11);
     std::ofstream(local,std::ios::binary).write(reinterpret_cast<const char*>(old.data()),old.size()*2);
     CHECK(load(local)==s);
+    s.values.at(L"presetFile")=(dir/L"profiles.json").wstring();
     s.values.at(L"temporary")=(dir/L"Incoming/Work").wstring();
     CHECK(validate(s).empty());
     save(local,s,true);

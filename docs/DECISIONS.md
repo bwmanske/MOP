@@ -367,3 +367,9 @@ The user approved encoding plans and preset selection, audio and subtitle select
 ### Phase 9 pre-merge corrections
 
 The user approved all seven review recommendations. Preserve escaped track titles and exclude commentary and descriptive audio. Treat negative or contradictory subtitle labels and unknown language codes as review items. For English anime audio, keep forced translations selectable when Signs and Songs is absent and leave subtitles off by default. Require container evidence before planning pass-through. Invalidate stale previews after configuration changes. Reuse confirmed silent or no-dialogue exceptions for the same identified movie edition or episode across rescans.
+
+## Phase 10 authorization
+
+The user approved Phase 9 and its merge into main. Begin Phase 10 on `feature/phase-10` from main. Phase 11 requires separate explicit authorization.
+
+The user selected Dry Run validation of HandBrake presets, stream compatibility, subtitle timing, cut points and free space. Defer live encoding and quarantine. The queue cannot grant live approvals. Use synthetic inputs for testing.
