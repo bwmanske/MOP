@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–12 are approved and merged. Phase 13 requires separate explicit approval.
+**Phase**  Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -277,6 +277,14 @@ Run a separate opt-in test using the isolated Phase 11 directory and tool contro
 Keep the planned embedded default separate from the input default flag. Map embedded streams by absolute source index. Add the sidecar as a separate mux input. For non-English anime lacking embedded dialogue, keep embedded Signs and Songs selectable and default only the external English dialogue track. Test embedded preference, selectable external SRT, WebVTT conversion, SDH fallback and the anime rules in section 10. Before creating the selected-stream intermediate, require a known generated sidecar, its original digest, the expected review reason, and both ordered cues. Match each decoded single-line SRT record to its own sequence number, text, start and end and compare with FFprobe packet timing. Allow 100 ms against the known fixture schedule. Repeat on the finished file and check actual default, forced and hearing-impaired dispositions independently of labels. Inspect the white frames for burn-in. Leave missing, ambiguous and out-of-range matches unresolved.
 
 For the six-second variable-rate fixture use three seconds at 10 fps followed by three at 20 fps. The generated preset limits peak frame rate to 20 fps. Check all 90 source and output presentation timestamps against that schedule, including the transition, and verify the end of the last frame. The synthetic timing checks do not establish synchronization on arbitrary production material.
+
+### Phase 13 isolated format and continuity checks
+
+Use the same isolated tool environment and directory protections as Phase 11. Compare every decoded frame with a known presentation schedule, allowing for container timestamp rounding. Test SD preservation, 720p and 1080p and retain the existing 4K downscale check. Confirm six distinct speaker signals after importing a generated 5.1 preset.
+
+For each generated TV interval check the planned fade pair, the first and last half-second of black, two ordered scene markers, the episode tone and the timed caption. Bound the output of subtitle extraction to the edited duration. An input time limit alone can allow FFmpeg to include later cues during ASS conversion. Keep unexpected fades and cold opening warnings visible in preflight.
+
+For the generated movie pair, bind a simulated approval to both source digests. Check the edition and full picture sequence before comparing four audio markers with their corresponding flashes. Correct only the consistent measured delay in the generated soundtrack. Preserve the independently aligned subtitle clock. Verify the final media, metadata and both input digests before accepting the result. The fixture timing tolerances apply only to these generated signals.
 
 ### Full processing workflow
 

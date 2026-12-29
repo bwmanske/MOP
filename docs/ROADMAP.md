@@ -1,6 +1,6 @@
 # MOP project roadmap
 
-**Phases 1–12 are approved and merged into `main`. Phase 13 has not started.** The remaining phase numbers and scope are proposals. Each phase needs separate approval before work begins.
+**Phases 1–12 are approved and merged into `main`. Phase 13 is in progress on `feature/phase-13`.** Phase 14 and later phases remain proposals. Each phase needs separate approval before work begins.
 
 The desktop application can scan, compare and review media, perform explicitly approved staging moves, and preview encoding jobs in Dry Run. Actual encoding has been tested only with generated media in isolated test programs. Desktop encoding, quarantine and production use remain pending.
 
@@ -23,13 +23,13 @@ The phase numbers link to the original [decision history](DECISIONS.md). Complet
 | [11](DECISIONS.md#phase-11-authorization) | Synthetic processing | Isolated HandBrake and FFmpeg tests for encoding, remuxing, pass-through, episode splits, editions, metadata and output verification. |
 | [12](DECISIONS.md#phase-12-authorization) | Track selection and timing | Generated multi-audio, anime, external subtitle and variable frame rate cases. Verified cue order, track origin, default and accessibility flags, and rejection of shifted subtitles before encoding. |
 
-## Proposed remaining phases
+## Current and proposed phases
 
 The order below follows the [detailed design](DETAILED_DESIGN.md) and [open validation questions](OPEN_QUESTIONS.md). The [requirements](REQUIREMENTS.md) and [approved workflows](WORK_FLOWS.md) govern behavior if the schedule changes.
 
 | Phase | Proposed work | Evidence needed to finish |
 | --- | --- | --- |
-| 13 | **Expand isolated processing tests.** Exercise SD through 4K, surround sound, more subtitle formats and frame rates, single episodes and files containing three or more episodes. Test combining tracks from matching editions using generated inputs. | Verify actual resolution, audio layout, synchronization, selectable subtitles and story continuity. Hold uncertain cuts, drifting tracks and incompatible editions for review. |
+| [13](DECISIONS.md#phase-13-authorization) | **In progress. Expand isolated processing tests.** Exercise SD through 4K, surround sound, more subtitle formats and frame rates, single episodes and files containing three or more episodes. Test combining tracks from matching editions using generated inputs. | Verify actual resolution, audio layout, synchronization, selectable subtitles and story continuity. Hold uncertain cuts, drifting tracks and incompatible editions for review. |
 | 14 | **Connect the desktop queue to processing in a sandbox.** Use disposable media and simulated services. Add fresh job approval, capacity checks, pause, restart, progress, notifications and safe shutdown handling. | Complete an approved job into an isolated Encode Destination. Recover from interruption, full storage and failed verification without losing the staged input. Dry Run cannot start an encode. |
 | 15 | **Quarantine and restoration.** Exercise reason-specific retention, multi-episode coverage, combined sources, restore conflicts and failed jobs on disposable files. | Protect every contributing original until all required outputs are verified. Confirm skipped episodes against both inventories. Demonstrate restoration and safe recovery when a share is offline. |
 | 16 | **Plex verification and cleanup.** Simulate external placement, grouped refreshes, replacement detection, source cleanup and download exclusions. Test destructive operations only on disposable fixtures. | Require evidence for the specific new file on disk and in Plex before automatic removal of eligible Encoded Originals. Stale records, incomplete downloads and inaccessible paths must block affected cleanup. |

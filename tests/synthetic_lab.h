@@ -118,13 +118,13 @@ struct Lab {
         return {std::istreambuf_iterator<char>(read),{}};
     }
     std::string ff(const Text& args) {return run(L"FFmpeg",L"-v error -xerror -nostdin -n "+args);}
-    void preset(const fs::path& work,Text name,bool hd,bool subs,bool variable=false) {
+    void preset(const fs::path& work,Text name,bool hd,bool subs,bool variable=false,bool surround=false) {
         auto file=work/(name+L".json");
         tree.destination(file);
         run(L"HandBrakeCLI",L"-Z "+quote(hd?L"Fast 1080p30":L"Fast 720p30")+
             L" -e x264 --encoder-level 4.1 --encoder-preset ultrafast -b 1200 --no-multi-pass "
             L"--crop-mode none -s none --subtitle-burned=none "
-            L"-f "+(subs?L"av_mkv":L"av_mp4")+(variable?L" -r 20 --pfr":L"")+L" --preset-export "+name+L" --preset-export-file "+arg(file));
+            L"-f "+(subs?L"av_mkv":L"av_mp4")+(surround?L" -E av_aac -6 5point1 -B 384":L"")+(variable?L" -r 20 --pfr":L"")+L" --preset-export "+name+L" --preset-export-file "+arg(file));
         // Some CLI exports retain the old auto-crop flag even with crop mode none.
         // Normalize only this newly generated fixture before importing it.
         std::ifstream json(file,std::ios::binary);

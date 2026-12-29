@@ -11,7 +11,7 @@ MOP is a native desktop application in development for organizing movie and TV c
 
 ## Project status
 
-Phases 1–12 are approved and merged. See the [project roadmap](docs/ROADMAP.md) for completed milestones and proposed remaining phases. Phase 13 awaits explicit approval.
+Phases 1–12 are approved and merged. See the [project roadmap](docs/ROADMAP.md) for completed milestones and proposed remaining phases. Phase 13 is in progress with generated fixtures only. Phase 14 awaits explicit approval.
 
 Phase 12 extended isolated tests to multiple soundtracks, subtitle defaults and variable frame rates. Phase 11 added isolated synthetic processing tests. Phase 10 added read-only validation of preset exports, streams, timestamps, proposed cuts and free space. MOP includes the Windows desktop shell, settings, SQLite storage, recovery, activity logging, read-only inventory scanning, title identification, duplicate comparison, synchronized previews and quality recommendations. Phase 6 added Plex coverage checks, grouped review and Dry Run staging plans. Phase 7 added approved staging moves and recovery. Phase 8 tested MOP against isolated copies of representative media. Phase 9 adds a persistent Dry Run queue for reviewing proposed encodes, tracks, output names and preflight issues. Live encoding and quarantine are deferred. The [approved workflows](docs/WORK_FLOWS.md) describe the longer-term product. No production release is available.
 
@@ -111,6 +111,19 @@ Configure FFprobe and FFmpeg for staging checks. MOP checks for associated tempo
 
 Run `ctest -C Release -R "staging|coverage" --output-on-failure` in the isolated build directory. For a real two-volume fixture, run `.\Release\staging_tests.exe --second-volume <absolute-test-directory>` from that directory with a separate, empty test workspace on another volume. The tests use generated files and simulated Plex responses.
 
+## Review Phase 13
+
+Use the Phase 11 tools and free-space reserve. Run these commands from the checkout with a dedicated local build directory outside the repository.
+
+```powershell
+$build = Join-Path $env:TEMP "MOP-Phase13"
+cmake -S . -B $build -A x64 -DMOP_SYNTHETIC_PROCESSING=ON
+cmake --build $build --config Release
+ctest --test-dir $build -C Release -V -R "^(fixture_isolation|synthetic_processing|synthetic_tracks|synthetic_formats)$"
+```
+
+The [format review walkthrough](docs/WORK_FLOWS.md#phase-13-isolated-format-review) describes the expected pictures, tracks and timing. Expect 12 verified processing outputs, 11 track selection outputs and 3 format outputs in separate private directories. Keep generated files outside version control.
+
 ## Review Phase 12
 
 Use the same local tools and disk reserve as Phase 11. From the checkout, run the following in PowerShell with a dedicated build directory.
@@ -135,7 +148,7 @@ cmake --build $build --config Release --target synthetic_processing fixture_tree
 ctest --test-dir $build -C Release -R "^(synthetic_processing|fixture_isolation)$" --output-on-failure
 ```
 
-The isolation test checks directory replacement, junctions and path escapes. The processing test creates eight verified outputs from generated inputs and rejects truncated video, swapped episode content and an incorrectly flagged subtitle track. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
+The isolation test checks directory replacement, junctions and path escapes. The processing test now creates twelve verified outputs from generated inputs and rejects truncated video, swapped episode content and an incorrectly flagged subtitle track. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
 
 ## Review Phase 10
 

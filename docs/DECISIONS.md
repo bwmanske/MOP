@@ -394,4 +394,8 @@ The user approved the four Phase 12 review corrections. Bind subtitle text to it
 
 ## Phase 12 approval and roadmap
 
-The user approved Phase 12 and its merge into `main`. The [roadmap](ROADMAP.md) records completed milestones and proposes a sequence for remaining work. Phase 13 has not been authorized.
+The user approved Phase 12 and its merge into `main`. The [roadmap](ROADMAP.md) records completed milestones and proposes a sequence for remaining work. Phase 13 remained pending at the time of that decision.
+
+## Phase 13 authorization
+
+The user authorized Phase 13 on a new branch from main under the roadmap, requirements and detailed design. Expand isolated tests using generated inputs, simulated individual combination approvals and generated presets. Keep desktop processing, production media, live services, quarantine and Plex delivery out of scope. Phase 14 requires explicit user authorization.

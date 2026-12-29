@@ -30,7 +30,7 @@ if(BUILD_TESTING)
     add_test(NAME fixture_isolation COMMAND "${CMAKE_COMMAND}" -E env
       "MOP_TEST_BINARY=$<TARGET_FILE:fixture_tree_tests>"
       powershell.exe -NoProfile -NonInteractive -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/junction.ps1")
-    foreach(suite IN ITEMS synthetic_processing synthetic_tracks)
+    foreach(suite IN ITEMS synthetic_processing synthetic_tracks synthetic_formats)
       add_executable(${suite} tests/${suite}.cpp src/output_checks.cpp)
       target_link_libraries(${suite} PRIVATE storage)
       target_compile_definitions(${suite} PRIVATE MOP_TEST_ROOT=L"${CMAKE_CURRENT_BINARY_DIR}")

@@ -71,6 +71,7 @@
 !/tests/synthetic_processing.cpp
 !/tests/synthetic_lab.h
 !/tests/synthetic_tracks.cpp
+!/tests/synthetic_formats.cpp
 !/tests/fixture_tree.h
 !/tests/fixture_tree_tests.cpp
 !/src/output_checks.cpp

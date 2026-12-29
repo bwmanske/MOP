@@ -183,7 +183,7 @@ The validation results remain simulations. This screen cannot encode, move or qu
 1. Follow [the synthetic test instructions](../README.md#review-phase-11) in a dedicated local build directory. This is separate from the desktop Encoding screen.
 2. Open the new `synthetic-{GUID}` directory. `Inputs` contains generated media. `Work` contains presets, intermediate files and diagnostic logs. Treat this entire directory as private.
 3. Inspect `Verified/Movie` for six movies. Rain is a standalone colorized copy with the primary filename. River has a theatrical copy and a colorized copy under `Other`. Sunrise, Sea and Sky exercise pass-through, SD preservation and downscaling.
-4. Inspect `Verified/TV` for two seven-second episodes from one source. Each has half a second of black at both ends. The first has a gray image and a lower tone. The second has a white image and a higher tone. Toggle subtitles to check “First” or “Second” at about 1.5 seconds.
+4. Inspect `Verified/TV/Harbor (2020)` for two seven-second episodes from one source. Each has half a second of black at both ends. The first has a gray image and a lower tone. The second has a white image and a higher tone. Toggle subtitles to check “First” or “Second” at about 1.5 seconds.
 5. Deliberately invalid samples remain under `Work`. A failed case reports an error and leaves its work outside `Verified`. The remaining cases continue. Each run uses a new directory and leaves earlier results intact.
 
 ### Phase 12 isolated track review
@@ -203,6 +203,14 @@ Run the [isolated track tests](../README.md#review-phase-12) and inspect the new
 | Missing and Shifted | Expect no output for missing, out-of-range, ambiguous or mistimed sidecars. The shifted sample stays inside the video but misses the expected first cue by one second. |
 
 Expect eleven verified movies. The deliberately reversed cues and missing hearing-impaired flag in `Work/Accessible` are negative tests. Neither sample belongs in `Verified`.
+
+### Phase 13 isolated format review
+
+Follow [Review Phase 13](../README.md#review-phase-13). Each test prints the name of its own private run directory.
+
+- In the processing run, check **Solo** and all three **Beacon** episodes under `Verified/TV`. Each seven-second file starts and ends with half a second of black. The main picture is gray, white or yellow by episode number. A red marker precedes a blue marker. Toggle the English subtitles and confirm only the corresponding episode label appears.
+- In the formats run, check **Standard** at 640×480 and 25 fps, **Wide** at 1920×1080 and 30000/1001 fps, and **Signal** at 1280×720 and 24 fps. Signal uses the larger picture and the smaller copy's 5.1 audio and selectable captions. The front left pulses coincide with four flashes. “Opening” and “Closing” accompany the first and last flashes.
+- Confirm that the changed scene and drifting audio cases produce no verified output. The tests exercise simulated approvals only. Do not import these generated files into a production library.
 
 ### Future live workflow
 
@@ -266,4 +274,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–12 are approved and merged. Phase 13 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–12 are approved and merged. Phase 13 is authorized for isolated synthetic testing. Phase 14 requires separate explicit approval.
