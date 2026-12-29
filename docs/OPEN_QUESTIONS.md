@@ -15,7 +15,7 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–11 are approved and merged. Phase 12 is authorized. Phase 13 requires separate explicit approval.
+- Phases 1–12 are approved and merged. Phase 13 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
 - Phase 10 validates preset exports, streams, subtitle timestamps, candidate cuts and free space in Dry Run. Before live execution, confirm effective encoder behavior, no burn-in, dialogue synchronization, story continuity and the actual output size. Recheck capacity immediately before any future write. A preview is never an approval.

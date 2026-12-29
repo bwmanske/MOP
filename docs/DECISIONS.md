@@ -391,3 +391,7 @@ The user approved Phase 11 and its merge into main. Begin Phase 12 on `feature/p
 The user selected multiple audio tracks, external subtitles, anime defaults and variable frame rates for Phase 12. Keep all processing confined to generated test media. Live processing, quarantine and delivery to Plex remain deferred.
 
 The user approved the four Phase 12 review corrections. Bind subtitle text to its ordered cue interval, preserve embedded tracks when adding external dialogue, verify the actual hearing-impaired disposition, and reject unexpected synthetic sidecar timing before encoding. Keep independent final checks.
+
+## Phase 12 approval and roadmap
+
+The user approved Phase 12 and its merge into `main`. The [roadmap](ROADMAP.md) records completed milestones and proposes a sequence for remaining work. Phase 13 has not been authorized.

@@ -8,6 +8,7 @@
 !/docs/
 /docs/*
 !/docs/REQUIREMENTS.md
+!/docs/ROADMAP.md
 !/docs/DECISIONS.md
 !/docs/OPEN_QUESTIONS.md
 !/docs/DETAILED_DESIGN.md
