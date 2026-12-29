@@ -399,3 +399,7 @@ The user approved Phase 12 and its merge into `main`. The [roadmap](ROADMAP.md) 
 ## Phase 13 authorization
 
 The user authorized Phase 13 on a new branch from main under the roadmap, requirements and detailed design. Expand isolated tests using generated inputs, simulated individual combination approvals and generated presets. Keep desktop processing, production media, live services, quarantine and Plex delivery out of scope. Phase 14 requires explicit user authorization.
+
+### Phase 13 corrective review
+
+The user approved correcting five findings on the Phase 13 branch. Test spatial and colour differences, silent stereo encodes, misplaced subtitle text, single-episode story material and unconfirmed forced subtitles. Exercise short fades through actual isolated encoding. Repeat synthetic tests, Dry Run and isolation checks and review before merging. Phase 14 remains on hold.

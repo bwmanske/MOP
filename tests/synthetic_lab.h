@@ -46,6 +46,37 @@ inline Text date() {
     REQUIRE(gmtime_s(&utc,&now)==0 && wcsftime(day,16,L"%Y-%m-%d",&utc));
     return day;
 }
+// Compare complete, ordered SRT records from the generated single-line
+// fixtures. Each marker must belong to its own independently probed interval.
+inline bool orderedCues(const std::string& text,const std::vector<Cue>& packets,const std::vector<Cue>& schedule,
+                        const std::vector<std::string>& labels) {
+    if (labels.empty() || labels.size()!=schedule.size() || packets.size()!=labels.size()) return false;
+    std::istringstream lines(text);
+    std::string line;
+    auto next=[&]() {
+        if (!std::getline(lines,line)) return false;
+        if (!line.empty() && line.back()=='\r') line.pop_back();
+        return true;
+    };
+    auto timestamp=[](const std::string& value) -> long long {
+        if (value.size()!=12 || value.compare(0,6,"00:00:")!=0 || value[8]!=',' ||
+            value.find_first_not_of("0123456789",9)!=std::string::npos ||
+            value.substr(6,2).find_first_not_of("0123456789")!=std::string::npos) return -1;
+        return 1000LL*std::stoi(value.substr(6,2))+std::stoi(value.substr(9));
+    };
+    for (size_t i=0;i<labels.size();++i) {
+        if (!next() || line!=std::to_string(i+1) || !next() || line.size()!=29 ||
+            line.compare(12,5," --> ")!=0) return false;
+        auto start=timestamp(line.substr(0,12)),end=timestamp(line.substr(17));
+        auto expected=schedule[i];
+        if (start<0 || end<=start || std::abs(start-expected.start)>100 || std::abs(end-expected.end)>100 ||
+            std::abs(start-packets[i].start)>100 || std::abs(end-packets[i].end)>100 ||
+            std::abs(packets[i].start-expected.start)>100 || std::abs(packets[i].end-expected.end)>100)
+            return false;
+        if (!next() || line!=labels[i] || !next() || !line.empty()) return false;
+    }
+    return !next();
+}
 struct Lab {
     Settings settings=defaults(false);
     FixtureTree tree{fs::current_path()};
@@ -78,7 +109,7 @@ struct Lab {
     }
     // Commands are fixed by the test. Only stdout is parsed. No inherited
     // provider variables, GUI configuration, FFREPORT or shell expansion.
-    std::string run(const Text& key,const Text& args) {
+    std::string run(const Text& key,const Text& args,bool binary=false) {
         tree.check();
         auto exe=settings.values.at(key);
         Text command=quote(exe)+L" "+args;
@@ -113,11 +144,17 @@ struct Lab {
             throw std::runtime_error("Tool failed, see Work/"+std::to_string(runs)+".log");
         CloseHandle(output.h);output.h=nullptr;
         REQUIRE(fs::file_size(log)<4*1024*1024);
-        std::ifstream read(log);
+        std::ifstream read(log,binary?std::ios::binary:std::ios::in);
         REQUIRE(read.good());
         return {std::istreambuf_iterator<char>(read),{}};
     }
     std::string ff(const Text& args) {return run(L"FFmpeg",L"-v error -xerror -nostdin -n "+args);}
+    // Area-average each frame into a small planar YUV grid. Read binary
+    // bytes without Windows newline translation or Ctrl-Z truncation.
+    std::string grid(const Copy& file) {
+        return run(L"FFmpeg",L"-v error -xerror -nostdin -n -i "+quote(file.path)+
+            L" -map 0:v:0 -vf scale=8:8:flags=area,format=yuv444p -fps_mode passthrough -f rawvideo -",true);
+    }
     void preset(const fs::path& work,Text name,bool hd,bool subs,bool variable=false,bool surround=false) {
         auto file=work/(name+L".json");
         tree.destination(file);
@@ -220,6 +257,27 @@ struct Lab {
         return hashes;
     }
 };
+
+// Check both channels across the program, including intervals between flashes.
+// A playable AAC stream can still contain silence or the wrong program.
+inline bool stereoTone(Lab& lab,const Copy& file,int hz,int seconds=4) {
+    auto pcm=lab.run(L"FFmpeg",L"-v error -xerror -nostdin -n -i "+quote(file.path)+
+        L" -map 0:a:0 -ar 48000 -f s16le -",true);
+    if (pcm.size()<size_t(seconds)*48000*4-4800 || pcm.size()%4) return false;
+    for (int channel:{0,1}) for (int block=1;block<seconds*10-1;++block) {
+        int peak=0,crossings=0,previous=0;
+        for (int i=0;i<4800;++i) {
+            auto offset=4*(block*4800+i)+2*channel;
+            int sample=static_cast<unsigned char>(pcm[offset])+256*static_cast<unsigned char>(pcm[offset+1]);
+            if (sample>=32768) sample-=65536;
+            peak=std::max(peak,std::abs(sample));
+            if (i && (sample<0)!=(previous<0)) ++crossings;
+            previous=sample;
+        }
+        if (peak<500 || peak>12000 || std::abs(crossings-hz/5)>3) return false;
+    }
+    return true;
+}
 
 inline void publish(const FixtureTree& tree,const fs::path& candidate,const fs::path& target) {
     tree.destination(target);

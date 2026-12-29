@@ -3,7 +3,7 @@
 #include <cmath>
 
 namespace mop {
-Text decodedIssue(const DecodedOutput& data,long long durationMs,int episode) {
+Text decodedIssue(const DecodedOutput& data,long long durationMs,int episode,bool brief) {
     // Each fixture checked here is CFR at 10 frames/s. Container duration
     // can include trailing audio, so validate each decoded video interval.
     if (durationMs<=0 || durationMs%100 || data.frames.size()!=size_t(durationMs/100))
@@ -20,13 +20,14 @@ Text decodedIssue(const DecodedOutput& data,long long durationMs,int episode) {
     if ((episode<1 || episode>3) || data.luma.size()!=data.frames.size())
         return L"Missing episode picture evidence";
     for (size_t i=0;i<data.luma.size();++i) {
-        const bool black=i<5 || i+5>=data.luma.size();
+        const bool black=brief?(i<2 || i+1==data.luma.size()):(i<5 || i+5>=data.luma.size());
         double target=black?16:(episode==1?126:episode==2?235:210);
+        if (brief && black) target=i==0?16:20;
         // Two ordered scene markers inside the retained story interval.
         if (i>=35 && i<40) target=81;
         if (i>=45 && i<50) target=41;
         if (!std::isfinite(data.luma[i]) || std::abs(data.luma[i]-target)>5)
-            return black?L"Missing half-second black boundary":L"Wrong episode picture";
+            return black?L"Incorrect black boundary":L"Wrong episode picture";
     }
     // Five central seconds of 400, 800 or 1200 Hz audio, two crossings per cycle.
     if (data.zeroCrossings.size()!=5) return L"Missing episode audio evidence";

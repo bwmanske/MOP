@@ -78,35 +78,8 @@ bool correctTone(Lab& lab,const fs::path& file,int hz) {
     return counts.size()==4 && std::all_of(counts.begin(),counts.end(),
         [hz](double n){return std::abs(n-2*hz)<=20;});
 }
-// Compare complete, ordered SRT records from the generated single-line
-// fixtures. Each marker must belong to its own independently probed interval.
 bool matchesCues(const std::string& text,const std::vector<Cue>& packets,const std::string& marker) {
-    if (packets.size()!=2) return false;
-    std::istringstream lines(text);
-    std::string line;
-    auto next=[&]() {
-        if (!std::getline(lines,line)) return false;
-        if (!line.empty() && line.back()=='\r') line.pop_back();
-        return true;
-    };
-    auto timestamp=[](const std::string& value) -> long long {
-        if (value.size()!=12 || value.compare(0,6,"00:00:")!=0 || value[8]!=',' ||
-            value.find_first_not_of("0123456789",9)!=std::string::npos ||
-            value.substr(6,2).find_first_not_of("0123456789")!=std::string::npos) return -1;
-        return 1000LL*std::stoi(value.substr(6,2))+std::stoi(value.substr(9));
-    };
-    for (int i=0;i<2;++i) {
-        if (!next() || line!=std::to_string(i+1) || !next() || line.size()!=29 ||
-            line.compare(12,5," --> ")!=0) return false;
-        auto start=timestamp(line.substr(0,12)),end=timestamp(line.substr(17));
-        auto expected=1000+3000*i;
-        if (std::abs(start-expected)>100 || std::abs(end-expected-1000)>100 ||
-            std::abs(start-packets[i].start)>100 || std::abs(end-packets[i].end)>100 ||
-            std::abs(packets[i].start-expected)>100 || std::abs(packets[i].end-expected-1000)>100)
-            return false;
-        if (!next() || line!=marker+(i?" B":" A") || !next() || !line.empty()) return false;
-    }
-    return !next();
+    return orderedCues(text,packets,{{1000,2000},{4000,5000}},{marker+" A",marker+" B"});
 }
 bool knownExternal(Lab& lab,const Proposal& p,const EncodePreview& plan,const Copy& saved,bool foreign) {
     Text required=foreign?L"Verify external forced translations and sync.":L"Verify external full English dialogue and sync.";

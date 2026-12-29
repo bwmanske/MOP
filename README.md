@@ -122,7 +122,7 @@ cmake --build $build --config Release
 ctest --test-dir $build -C Release -V -R "^(fixture_isolation|synthetic_processing|synthetic_tracks|synthetic_formats)$"
 ```
 
-The [format review walkthrough](docs/WORK_FLOWS.md#phase-13-isolated-format-review) describes the expected pictures, tracks and timing. Expect 12 verified processing outputs, 11 track selection outputs and 3 format outputs in separate private directories. Keep generated files outside version control.
+The [format review walkthrough](docs/WORK_FLOWS.md#phase-13-isolated-format-review) describes the expected pictures, tracks and timing. Expect 13 verified processing outputs, 11 track selection outputs and 3 format outputs in separate private directories. Keep generated files outside version control.
 
 ## Review Phase 12
 
@@ -148,7 +148,7 @@ cmake --build $build --config Release --target synthetic_processing fixture_tree
 ctest --test-dir $build -C Release -R "^(synthetic_processing|fixture_isolation)$" --output-on-failure
 ```
 
-The isolation test checks directory replacement, junctions and path escapes. The processing test now creates twelve verified outputs from generated inputs and rejects truncated video, swapped episode content and an incorrectly flagged subtitle track. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
+The isolation test checks directory replacement, junctions and path escapes. The processing test now creates thirteen verified outputs from generated inputs and rejects truncated video, swapped episode content and an incorrectly flagged subtitle track. Each run retains a new `synthetic-{GUID}` folder under the build directory for [inspection](docs/WORK_FLOWS.md#phase-11-isolated-verification). Keep generated files and tool logs private. The desktop application cannot start this test or execute the Dry Run queue.
 
 ## Review Phase 10
 

@@ -209,8 +209,9 @@ Expect eleven verified movies. The deliberately reversed cues and missing hearin
 Follow [Review Phase 13](../README.md#review-phase-13). Each test prints the name of its own private run directory.
 
 - In the processing run, check **Solo** and all three **Beacon** episodes under `Verified/TV`. Each seven-second file starts and ends with half a second of black. The main picture is gray, white or yellow by episode number. A red marker precedes a blue marker. Toggle the English subtitles and confirm only the corresponding episode label appears.
-- In the formats run, check **Standard** at 640×480 and 25 fps, **Wide** at 1920×1080 and 30000/1001 fps, and **Signal** at 1280×720 and 24 fps. Signal uses the larger picture and the smaller copy's 5.1 audio and selectable captions. The front left pulses coincide with four flashes. “Opening” and “Closing” accompany the first and last flashes.
-- Confirm that the changed scene and drifting audio cases produce no verified output. The tests exercise simulated approvals only. Do not import these generated files into a production library.
+- **Brief** uses two 300 ms fades. Inspect the darkest-frame cuts in place of the usual half-second of black. Check that the cold opening, mid-credit and post-credit variants in `Work/Solo-1` are held before encoding.
+- In the formats run, check **Standard** at 640×480 and 25 fps, **Wide** at 1920×1080 and 30000/1001 fps, and **Signal** at 1280×720 and 24 fps. Signal uses the larger picture and the smaller copy's 5.1 audio and selectable captions. A white square steps across the top of the image. The front left pulses coincide with four flashes. “Opening” and “Closing” accompany the first and last flashes.
+- Confirm that changed colours, mirrored content, drifting audio, optional subtitles and misplaced cue text produce no verified combined output. The muted SD and HD test files stay under `Work`. The tests exercise simulated approvals only. Do not import these generated files into a production library.
 
 ### Future live workflow
 

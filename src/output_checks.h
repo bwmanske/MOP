@@ -22,7 +22,7 @@ struct DecodedOutput {
     std::vector<Cue> frames;
     std::vector<double> luma,zeroCrossings;
 };
-Text decodedIssue(const DecodedOutput&,long long durationMs,int episode);
+Text decodedIssue(const DecodedOutput&,long long durationMs,int episode,bool brief=false);
 Text outputIssue(const OutputExpectation&,const Clip&,const std::map<Text,Text>& tags,
                  const CaptionTiming& timing,bool decoded,bool streamsPreserved);
 }

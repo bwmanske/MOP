@@ -9,6 +9,7 @@ struct Job {
     int width,height;
     int episode=0;
     int parts=2;
+    bool brief=false;
 };
 Text seconds(long long ms) {
     REQUIRE(ms>=0);
@@ -52,6 +53,49 @@ void rejectInvalidOutputs(Lab& lab,const fs::path& work,const fs::path& candidat
     }
     std::cout<<"Rejected truncated video, false forced label and three episode swaps\n";
 }
+// Only the known generated lead-in and credits may be discarded. A plausible
+// fade count alone cannot rule out a cold open or a scene in the credits.
+bool safeSingle(Lab& lab,const Copy& input,const EncodePreview& plan,bool brief) {
+    if (!plan.intervalKnown || std::abs(plan.startMs-1500)>50 ||
+        std::abs(plan.endMs-8500)>50 || plan.review.find(L"cold openings")==Text::npos) return false;
+    auto grid=lab.grid(input);
+    if (grid.size()!=110*192) return false;
+    for (int frame=0;frame<110;++frame) {
+        if (frame>=15 && frame<85) continue;
+        int y=frame<90?126:235;
+        int distance=std::min(std::abs(frame-15),std::abs(frame-85));
+        if (brief && distance<=1) y=distance?20:16;
+        if (!brief && ((frame>=10 && frame<20) || (frame>=80 && frame<90))) y=16;
+        for (int cell=0;cell<192;++cell) {
+            auto value=static_cast<unsigned char>(grid[192*frame+cell]);
+            if (std::abs(value-(cell<64?y:128))>4) return false;
+        }
+    }
+    return true;
+}
+
+void storyHolds(Lab& lab,const Proposal& original,const fs::path& work) {
+    for (auto& [name,interval]:std::map<Text,Text>{{L"cold",L"0,0.7"},{L"credits",L"9.2,9.6"},
+                                                   {L"after",L"10.3,10.8"}}) {
+        auto altered=work/(name+L".mkv");
+        lab.tree.destination(altered);
+        lab.ff(L"-i "+quote(original.source.path)+L" -map 0 -c copy -c:v mpeg4 -q:v 2 -vf "+
+            quote(L"drawbox=c=magenta:t=fill:enable='between(t,"+interval+L")'")+L" "+arg(altered));
+        Proposal p=original;
+        p.source=fingerprint(altered);
+        auto& s=lab.settings;
+        auto source=probeVideo(p.source,s,{});
+        auto timing=analyzeTiming(readLuma(p.source,s,{}),readCues(p.source,s,{},{}),source);
+        auto plan=planEncode(p,source,s,{},false);
+        validatePreview(p,source,s,readProfiles(s),timing,plan,{});
+        REQUIRE(timing.fades.size()==2 && plan.intervalKnown && !plan.output.empty());
+        REQUIRE(plan.review.find(L"cold openings")!=Text::npos);
+        REQUIRE(std::abs(plan.startMs-1500)<=50 && std::abs(plan.endMs-8500)<=50);
+        REQUIRE(!safeSingle(lab,p.source,plan,false));
+        REQUIRE(!fs::exists(plan.output) && !fs::exists(work/L"encoded.mkv") && currentVideo(p.source));
+    }
+    std::cout<<"Held cold opening, mid-credit scene and post-credit scene before encoding\n";
+}
 void exercise(Lab& lab,const Job& job,bool grouped) {
     auto& s=lab.settings;
     auto id=job.title+(job.kind==Case::Remux?L"-Colorized":L"");
@@ -72,7 +116,15 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
             L"drawbox=c=blue:t=fill:enable='between(mod(t,7),6,6.45)',"
             L"drawbox=c=black:t=fill:enable='between(mod(t+6,7),0,0.95)'":
             hd?L"color=blue:s=3840x2160:r=10:d=3":L"testsrc2=size=320x180:rate=10:duration=3";
-        Text audio=tv?L"aevalsrc=0.12*sin(2*PI*if(lt(t\\,8)\\,400\\,if(lt(t\\,15)\\,800\\,1200))*t):s=48000:d="+length:
+        if (tv && job.parts==1) {
+            video=L"color=gray:s=320x180:r=10:d=11,drawbox=c=white:t=fill:enable='gte(t,9)',"
+                L"drawbox=c=red:t=fill:enable='between(t,5,5.45)',drawbox=c=blue:t=fill:enable='between(t,6,6.45)'";
+            video+=job.brief?
+                L",drawbox=c=0x050505:t=fill:enable='between(mod(t,7),1.39,1.61)',"
+                L"drawbox=c=black:t=fill:enable='between(mod(t,7),1.49,1.51)'":
+                L",drawbox=c=black:t=fill:enable='between(mod(t,7),1,1.95)'";
+        }
+        Text audio=tv?L"aevalsrc=0.12*sin(2*PI*if(lt(t\\,8.5)\\,400\\,if(lt(t\\,15.5)\\,800\\,1200))*t):s=48000:d="+length:
             L"sine=frequency=400:sample_rate=48000:duration=3";
         Text generate=L"-f lavfi -i "+quote(video)+L" -f lavfi -i "+quote(audio);
         if (tv) {
@@ -105,6 +157,16 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
     REQUIRE(plan.operation.rfind(operation,0)==0 && plan.encode==encode && plan.sound.index==1);
     auto target=lab.root/L"Verified"/job.relative;
     REQUIRE(target==fs::path(plan.output) && !fs::exists(target));
+    if (tv && job.parts==1) {
+        if (!job.brief) storyHolds(lab,p,work);
+        REQUIRE(safeSingle(lab,p.source,plan,job.brief));
+        if (job.brief) {
+            REQUIRE(timing.fades.size()==2);
+            for (auto& fade:timing.fades)
+                REQUIRE(fade.end-fade.start<500 && fade.start<fade.darkest && fade.darkest<fade.end);
+            REQUIRE(plan.startMs==timing.fades[0].darkest && plan.endMs==timing.fades[1].darkest);
+        }
+    }
     // Known generated fixtures have independent timing and stream expectations.
     // No saved preview is ever an execution approval.
     // Only the fixture's independently checked cuts and missing Matroska
@@ -180,16 +242,18 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
     lab.ff(mux+L" "+arg(candidate));
     auto file=fingerprint(candidate);
     auto evidence=lab.decode(file,tv);
-    auto problem=decodedIssue(evidence,want.durationMs,job.episode);
+    auto problem=decodedIssue(evidence,want.durationMs,job.episode,job.brief);
     if (!problem.empty()) std::wcerr<<problem<<std::endl;
     REQUIRE(problem.empty());
     auto gap=evidence;
     gap.frames[1].start+=50;
-    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode).empty());
+    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode,job.brief).empty());
     gap=evidence;gap.frames.back().end-=50;
-    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode).empty());
+    REQUIRE(!decodedIssue(gap,want.durationMs,job.episode,job.brief).empty());
     auto clip=probeVideo(file,s,{});
     lab.audioDuration(candidate,clip);
+    REQUIRE(clip.sound.size()==1 && clip.sound.front().layout==L"stereo");
+    REQUIRE(stereoTone(lab,file,tv?400*job.episode:400,tv?7:3));
     auto tags=lab.metadata(candidate);
     CaptionTiming cues;
     if (!clip.captions.empty()) {
@@ -200,7 +264,11 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
     if (tv) {
         auto text=lab.ff(L"-i "+arg(candidate)+L" -map 0:s:0 -c:s srt -f srt -");
         const std::string labels[]{"First","Second","Third"};
-        for (int i=0;i<3;++i) REQUIRE((text.find(labels[i])!=std::string::npos)==(job.episode==i+1));
+        auto label=labels[job.episode-1];
+        REQUIRE(orderedCues(text,cues.at(0),want.captions.front().cues,{label}));
+        auto extra=text;
+        extra.insert(extra.find(label),"Unexpected ");
+        REQUIRE(!orderedCues(extra,cues.at(0),want.captions.front().cues,{label}));
         // The fixture is a solid color during this cue. A rendered subtitle
         // would change the luma range of the decoded video frame.
         auto luma=lab.ff(L"-ss 2 -i "+arg(candidate)+L" -frames:v 1 -an -sn -vf "
@@ -209,11 +277,11 @@ void exercise(Lab& lab,const Job& job,bool grouped) {
         REQUIRE(!minimum.empty() && std::abs(minimum.front()-(job.episode==1?126:job.episode==2?235:210))<=3);
         auto reordered=evidence;
         std::swap(reordered.luma[36],reordered.luma[46]);
-        REQUIRE(decodedIssue(reordered,7000,job.episode)==L"Wrong episode picture");
-        for (auto index:{size_t(4),evidence.luma.size()-5}) {
+        REQUIRE(decodedIssue(reordered,7000,job.episode,job.brief)==L"Wrong episode picture");
+        for (auto index:{job.brief?size_t(0):size_t(4),evidence.luma.size()-(job.brief?1:5)}) {
             auto shortened=evidence;
             shortened.luma[index]=126;
-            REQUIRE(!decodedIssue(shortened,7000,job.episode).empty());
+            REQUIRE(!decodedIssue(shortened,7000,job.episode,job.brief).empty());
         }
     }
     auto preserved=lab.packets(intermediate)==lab.packets(candidate);
@@ -263,6 +331,7 @@ int wmain(int argc,wchar_t** argv) try {
         {Case::Episode,L"Harbor",L"TV/Harbor (2020)/Season 01/S01e01-First.mkv",320,180,1},
         {Case::Episode,L"Harbor",L"TV/Harbor (2020)/Season 01/S01e02-Second.mkv",320,180,2},
         {Case::Episode,L"Solo",L"TV/Solo (2020)/Season 01/S01e01-First.mkv",320,180,1,1},
+        {Case::Episode,L"Brief",L"TV/Brief (2020)/Season 01/S01e01-First.mkv",320,180,1,1,true},
         {Case::Episode,L"Beacon",L"TV/Beacon (2020)/Season 01/S01e01-First.mkv",320,180,1,3},
         {Case::Episode,L"Beacon",L"TV/Beacon (2020)/Season 01/S01e02-Second.mkv",320,180,2,3},
         {Case::Episode,L"Beacon",L"TV/Beacon (2020)/Season 01/S01e03-Third.mkv",320,180,3,3}};
