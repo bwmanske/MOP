@@ -1,6 +1,6 @@
 # MOP project roadmap
 
-**Phases 1–15 are approved and merged into `main`. Phase 16 is in progress on `feature/phase-16`.** Phase 17 and later phases remain proposals. Each phase needs separate approval before work begins.
+**Phases 1–16 are approved and merged into `main`. Phase 17 is in progress on `feature/phase-17`.** Phase 18 and later phases remain proposals. Each phase needs separate approval before work begins.
 
 The desktop application can scan, compare and review media, perform explicitly approved staging moves, and preview encoding jobs in Dry Run. The opt-in desktop sandbox can [encode generated movies](WORK_FLOWS.md#phase-14-desktop-sandbox) and [quarantine and restore their originals](WORK_FLOWS.md#phase-15-sandbox-review). Production encoding and quarantine remain pending.
 
@@ -25,6 +25,7 @@ The phase numbers link to the original [decision history](DECISIONS.md). Complet
 | [13](DECISIONS.md#phase-13-authorization) | Expanded synthetic verification | Tested SD through 4K, surround and stereo, timed text, short fades, single and three-episode sources and combining matching editions. Held altered scenes, drift and uncertain trims for review. |
 | [14](DECISIONS.md#phase-14-authorization) | Isolated desktop queue | Exercised explicit job approval, supervised encoding, verification, pause, restart, capacity checks, notifications and simulated shutdown. |
 | [15](DECISIONS.md#phase-15-authorization) | Quarantine and restoration | Tested reason-specific retention, episode coverage, combined sources, restore conflicts and interrupted group recovery on disposable files. |
+| [16](DECISIONS.md#phase-16-authorization) | Plex verification and cleanup | Simulated placement, version checks, grouped refreshes and removal recovery. Protected downloads and verified artwork on disposable files. |
 
 ## Current and proposed phases
 
@@ -32,8 +33,7 @@ The order below follows the [detailed design](DETAILED_DESIGN.md) and [open vali
 
 | Phase | Proposed work | Evidence needed to finish |
 | --- | --- | --- |
-| [16](DECISIONS.md#phase-16-authorization) | **In progress. Plex verification and cleanup.** Simulate external placement, grouped refreshes, replacement detection, source cleanup and download exclusions. Test destructive operations only on disposable fixtures. | Require evidence for the specific new file on disk and in Plex before automatic removal of eligible Encoded Originals. Stale records, incomplete downloads and inaccessible paths must block affected cleanup. |
-| 17 | **Complete workflow and integration checks.** Review coverage of naming, approval screens, monitoring, service failures, optional OpenRouter limits and activity history. Exercise an isolated SMB share and test Plex server with separate permission. | Verify path mapping, permissions, quotas, disconnect recovery, refresh behavior and approval boundaries. Measure LAN throughput and agree on a minimum. Record any remaining requirements gaps. |
+| [17](DECISIONS.md#phase-17-authorization) | **In progress. Local workflow and integration checks.** Review naming, approval screens, monitoring, service failures, optional OpenRouter limits and activity history using synthetic fixtures. | Check local path handling, recovery, refresh behavior and approval boundaries. Record gaps in the [workflow review](WORK_FLOWS.md#phase-17-local-workflow-review). The user deferred SMB and test Plex validation, LAN measurement and agreement on a minimum. |
 | 18 | **Independent acceptance on private copies.** With separate permission, test personal preset exports, independently labeled media, real dialogue, playback and provider responses. Keep calibration cases separate. | Meet the accuracy targets below, review cut points and recommendations with a person, and issue a formal report covering failures, fixes and retests. Keep private evidence outside the repository. |
 | 19 | **Read-only production pilot.** After acceptance and explicit access approval, start with a limited selection in Dry Run. Compare inventory, matches, Plex coverage, intended names, capacity and proposed actions with expectations. | Confirm zero media changes and no automatic Plex refreshes. Resolve discrepancies before proposing any production writes. |
 | 20 | **Controlled live pilot.** After separate authorization and successful safety checks, stage and process a small approved batch. Review verified outputs before any manual Plex placement. Validate restoration before enabling eligible cleanup. | Trace each file from approval to verified output and account for every original. Demonstrate recovery and stop on unexpected changes. Defer any step whose placement or backup procedure remains undecided. |

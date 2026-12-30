@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
+**Phase**  Phases 1–16 are approved and merged. Phase 17 covers local synthetic workflow checks. SMB, test Plex access and LAN measurements are deferred. Phase 18 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -404,6 +404,14 @@ See the README for Phase 1 and Phase 2 checks. Full media acceptance testing rem
 | Capacity | Simulate a large inventory. Record first-pass and incremental LAN throughput, UI response, storage consumption and network use. Set the minimum LAN speed after measurement. |
 
 The formal report should identify test data, versions, settings, expected and observed results, failures, corrective actions and retest evidence. Document and resolve every failed acceptance test before production deployment. Require explicit authorization for production access after successful testing. All destructive-operation safeguards must pass before production changes.
+
+### Phase 17 local integration checks
+
+The [workflow coverage table](WORK_FLOWS.md#phase-17-local-workflow-review) separates desktop features, isolated tests and missing integration. The opt-in workflow test subscribes to local directory changes and drives the existing scan, identification, coverage, preview, persistence and CSV paths. Simulated Plex failures use an injected transport. Manual refresh requires Dry Run and confirmation. Automatic grouped refresh requires normal operation. Enforce this at the command and request boundaries.
+
+The simulated OpenRouter allowance uses integer millionths of a dollar. Serialize reservations against the available monthly amount. Keep unsettled charges in the original month, warn once when actual spending reaches 80 percent and recheck unresolved work after reset. Only the filename enters the simulated request. No model response can authorize a transfer. The fixture clock and in-memory ledger are test inputs, not a persistent billing service.
+
+**Local validation.** All 24 x64 Release tests passed. The desktop test cancelled the Dry Run refresh prompt and confirmed the live screen omitted it. The provider test rejected a manual live request without invoking its transport. A separate check of three workflow runs found unchanged generated source contents, no staging directory and an empty library. A production-only build excluded the synthetic targets. Both desktop binaries passed the test-marker checks and the sandbox rejected an external input argument. These results apply only to local synthetic workloads.
 
 ### Phase 8 initial validation
 

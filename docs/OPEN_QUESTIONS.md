@@ -14,13 +14,14 @@ The three cleanup questions from the requirements review are resolved in section
 - Set a minimum acceptable LAN scanning speed after baseline measurements are available.
 
 ## Validation before adoption or distribution
+- The [Phase 17 review](WORK_FLOWS.md#phase-17-local-workflow-review) records desktop integration gaps. The local watcher and the simulated spending ledger belong to the test executable. Validate ongoing desktop monitoring, assistance status and spending controls, consolidated activity history and the remaining approval screens before deployment. The user deferred SMB and Plex server tests and LAN measurement.
 - Monitor the desktop window test for intermittent command timeouts. One Phase 16 corrective run timed out. The clean Release suite passed all 23 tests and three further window and cleanup runs passed without increasing the timeout. The cause is unconfirmed.
 - Phase 15 uses a local same-volume rename and simulates an unavailable source by withholding its root. Validate actual SMB disconnections and cross-volume recovery separately before live quarantine. The desktop sample has a fixed alternative restore directory. General destination selection and the full review filters remain for integration testing.
 - Validate audible A/B switching, long playback and network buffering using separately authorized fixtures. Expand timing coverage beyond the synthetic variable-rate and positive-offset examples. Evaluate picture and soundtrack rankings against independent human reviews.
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
+- Phases 1–16 are approved and merged. Phase 17 covers local synthetic workflow checks. SMB, test Plex access and LAN measurements are deferred. Phase 18 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
 - Phase 10 validates preset exports, streams, subtitle timestamps, candidate cuts and free space in Dry Run. Before live execution, confirm effective encoder behavior, no burn-in, dialogue synchronization, story continuity and the actual output size. Recheck capacity immediately before any future write. A preview is never an approval.

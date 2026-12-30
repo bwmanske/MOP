@@ -390,7 +390,7 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wa
     return result;
 }
 bool refreshPlex(const PlexGet& get,const PlexSnapshot& data,bool dry,bool manual,const Canceled& cancel) {
-    if (!get || !data.complete || data.sections.empty() || (dry && !manual)) return false;
+    if (!get || !data.complete || data.sections.empty() || dry!=manual) return false;
     for (auto& id:data.sections) {
         if (!validId(id) || (cancel && cancel())) return false;
         auto response=get(L"/library/sections/"+id+L"/refresh");

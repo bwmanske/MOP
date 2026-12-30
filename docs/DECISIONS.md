@@ -431,3 +431,7 @@ The user approved the Phase 15 merge and authorized Phase 16 on a new branch fro
 The user approved six corrections on the Phase 16 branch. Reject older observations, protect downloads with associated temporary work, verify the specific artwork, reconcile interrupted removals, distinguish unrelated titles and discard obsolete refresh requests. Add regressions, repeat synthetic testing and both safety audits, then review again before merging. Phase 17 remains on hold.
 
 The clean Release suite passed all 23 tests. Dry Run comparisons preserved media listings and fingerprints. A production-only build excluded the cleanup target, both desktop executables passed the isolation checks and the sandbox rejected external input. The [open questions](OPEN_QUESTIONS.md#validation-before-adoption-or-distribution) record an earlier window timeout and repeat results.
+
+## Phase 17 authorization
+
+The user approved and merged Phase 16 and authorized Phase 17 on a new branch from main. Proceed with local synthetic checks only. Defer SMB, Plex server access and LAN measurements. Local simulated responses and generated data do not establish interoperability, permission to use real media or a minimum network speed. Phase 18 needs separate explicit authorization.

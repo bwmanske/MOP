@@ -39,6 +39,7 @@ void services() {
     CHECK(s.parts[1].id==L"7");
     CHECK(!refreshPlex(fake,s,true,false) && !refresh);
     CHECK(refreshPlex(fake,s,true,true) && refresh==2);
+    CHECK(!refreshPlex(fake,s,false,true) && refresh==2);
     CHECK(refreshPlex(fake,s,false,false) && refresh==4);
     CHECK(!refreshPlex(fake,s,false,false,[]{return true;}) && refresh==4);
     CHECK(!readPlex(fake,[]{return true;}).complete);
@@ -87,6 +88,15 @@ void grouping(const fs::path& root) {
     auto special=video(L"Pier (2020) S00E01.mkv",L"Source");
     CHECK(find(reconcile({special},{},server,true,s)).target.find(L"Season 00")!=Text::npos);
     auto film=video(L"Colorized - Café (2020).mkv",L"Source"),original=video(L"Café (2020).mp4",L"Plex");
+    auto source=video((root/L"Source"/L"Café (2020).mkv").wstring(),L"Source");
+    auto disk=video((root/L"Library"/L"Café (2020).mp4").wstring(),L"Plex");
+    auto mapped=(root/L"LIBRARY"/L"Café (2020).mp4").generic_wstring();
+    server.parts={{mapped,L"Café",L"7",{},L"1"}};
+    CHECK(find(reconcile({source,disk},{},server,true,s)).status==L"Existing in Plex");
+    server.parts.front().path=(root/L"Elsewhere"/L"Café (2020).mp4").wstring();
+    auto mismatch=reconcile({source,disk},{},server,true,s);
+    CHECK(mismatch.unrecognized && !find(mismatch).eligible);
+    CHECK(!find(reconcile({source,disk},{},server,false,s)).eligible);
     server.parts={{original.copy.path,L"Café",L"7",{},L"1"}};
     CHECK(find(reconcile({film,original},{},server,true,s)).eligible);
     film.evidence.edition.clear();

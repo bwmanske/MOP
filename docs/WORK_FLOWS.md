@@ -78,7 +78,7 @@ Choose **Select file** on each video, moving between files with **Next file** an
 ## Phase 6 desktop workflow
 
 1. Keep **Dry Run** on. Keep the application, settings, database and backups outside media folders. If you change the Data Folder or backup directory, restart before reusing the previous location. In **Library**, scan Source and Plex folders. Identify the titles and resolve ambiguous matches in **Review**. Run **Compare → Analyze / resume** for picture and track evidence.
-2. Open **Library → Coverage**. **Local review** reads the inventory without contacting Plex. **Check Plex** retrieves the server records and checks the scanned drives. **Stop** cancels the check without publishing partial coverage. If authentication fails, correct the environment credentials and restart. **Refresh Plex** asks for confirmation before requesting a server scan. Recheck after that scan finishes.
+2. Open **Library → Coverage**. **Local review** reads the inventory without contacting Plex. **Check Plex** retrieves the server records and checks the scanned drives. **Stop** cancels the check without publishing partial coverage. If authentication fails, correct the environment credentials and restart. Only Dry Run offers **Refresh Plex** and asks for confirmation before requesting a server scan. Live mode groups automatic refreshes for unrecognized files. Recheck after the scan finishes.
 3. Step between groups and copies. Use **Filter** to cycle through pending plans, deferred and rejected items, planned items, duplicates and upgrades. **Find next** searches the current filter by title, episode, path, status, confidence or displayed byte count. **Review title** opens the selected inventory item.
 4. Inspect the proposed destination for each missing episode or new movie edition. Edit the filename if necessary. Keep its original extension. **Select item** saves a draft. Recheck Plex after a restart to recover matching selections. **Remove selection** removes one draft. **Clear selection** clears all drafts.
 5. Select other rows as needed and choose **Save simulation**. MOP checks coverage again and records the selection in SQLite and simulated Activity. Select only one copy of each episode or movie edition. A collision or change prevents the batch from being saved. Remove the affected selection and submit the rest. **Defer item** and **Reject item** save review decisions only.
@@ -255,6 +255,22 @@ The download cases exercise temporary work, exclusions, review decisions, verifi
 
 The regression cases deliver observations out of order, insert an unrelated movie with the same edition and resolve queued refreshes before dispatch. They also simulate an opaque temporary filename, changed artwork and a restart during deletion. Check that absent records clear, unchanged files return to retained status and changed or unavailable files stay protected. The test compares media tree listings and fingerprints across Dry Run previews.
 
+## Phase 17 local workflow review
+
+Run the [Release suite](../README.md#review-phase-17) with the synthetic option enabled. The cases below use generated files, a private database and injected service responses. No account or network share is needed. They verify separate parts of the workflow. The desktop does not yet run the entire sequence.
+
+| Area | Local review and expected evidence | Remaining gap |
+| --- | --- | --- |
+| Naming and identity | `coverage` and `encoding_preview` check accented spellings, reserved names, target collisions, season counts, missing episodes, Specials and colorized editions. A changed library path prevents a match even when the title agrees. | Exercise all four spelling decisions and cross-item collisions through the final approval screens. |
+| Approvals | `window` cancels the manual refresh prompt in Dry Run and checks that Live mode hides the button. `local_workflow` reopens a simulation, switches modes and checks that no transfer was authorized. `coverage` requires fresh staging approval. | The combined staging and encoding approval mockup remains separate from the production staging screen. |
+| Monitoring | `local_workflow` subscribes to one generated folder, leaves another unmonitored and runs the normal incremental scan after a Windows notification. Check local and global exclusions, temporary work, file age and retained inventory. | The test owns the watcher. The desktop persists the preference but does not start a persistent watcher. |
+| Service failures and refreshes | `identification`, `coverage` and `local_workflow` exercise authentication failures, retry delays, incomplete responses, connection history, failed planning, grouping and refresh permissions. `plex_cleanup` checks version evidence. | Local responses cannot validate Plex server version signals, permissions or path mapping across computers. |
+| Optional assistance | `local_workflow` uses simulated costs. Test disabled and missing-model settings, unbounded requests, competing reservations, warning at 80%, the spending cap, delayed settlement and skipping resolved titles at reset. | No OpenRouter request is sent. Desktop connection testing, billing records, spending display, warning delivery and automatic retry are still pending. |
+| Activity | `local_workflow` checks separate CSV exports, service failure details and the exact 30-day boundary after restart. `storage` and `quarantine_restore` exercise database and retention history. | Desktop Activity does not yet consolidate every isolated encoding and cleanup event. |
+| Storage and interruption | `staging`, `staging_links`, `inventory` and `mode_conflict` check reserve limits, partial transfers, missing locations, links and conflicting paths. | SMB permissions, server quotas, disconnect recovery and first-pass and incremental LAN throughput remain unmeasured. |
+
+No local timing is a LAN acceptance threshold. The user deferred SMB, Plex test server access and LAN measurements. No Phase 18 acceptance data is used.
+
 ## Screen 7. Quarantine
 
 North Pier has now been encoded. The original is protected under **TV → Encoded Originals → Source A**. The new episode is visible at its final location on disk, but Plex has not yet confirmed that version.
@@ -301,4 +317,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–16 are approved and merged. Phase 17 covers local synthetic workflow checks. SMB, test Plex access and LAN measurements are deferred. Phase 18 requires separate explicit approval.

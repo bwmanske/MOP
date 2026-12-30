@@ -1192,7 +1192,7 @@ struct Window {
         }
         child(LocalReview,L"Local review",202,118,151,34);
         child(CheckPlex,L"Check Plex",364,118,140,34);
-        child(RefreshPlex,L"Refresh Plex…",515,118,163,34);
+        if (saved.on(L"dry")) child(RefreshPlex,L"Refresh Plex…",515,118,163,34);
         child(735,coverageSearch,689,119,w-835,31,true);
         child(FindCoverage,L"Find next",w-135,118,105,34);
         auto read=[&](int id,int y,const Text& text) {
@@ -1258,6 +1258,7 @@ struct Window {
             if (id==PriorTransfer && transferIndex) --transferIndex;
             refresh();return;
         }
+        if (id==RefreshPlex && !saved.on(L"dry")) return;
         if (id==SuspendTransfers) {
             if (ask(L"Withdraw all pending staging approvals? Originals and partial files will stay in place.")) {
                 storage->suspendTransfers();refresh();

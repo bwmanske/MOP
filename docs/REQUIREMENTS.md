@@ -1,6 +1,6 @@
 # MediaOrganizer — Requirements
 
-Status: Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
+Status: Phases 1–16 are approved and merged. Phase 17 covers local synthetic workflow checks. SMB, test Plex access and LAN measurements are deferred. Phase 18 requires separate explicit approval.
 
 Phase 3 covers movie and TV episode identification, TMDB and TheTVDB integration, persistent caching, confidence scoring, manual review and preservation of corrections. Phase 4 covers read-only duplicate comparison. Phase 5 includes playback and review tools plus automated quality and upgrade recommendations. Phase 6 covers movie and TV reconciliation, Plex coverage verification, grouped review and Dry Run staging plans. Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Encoding and quarantine remain deferred.
 Baseline: 2026-12-20. See DECISIONS.md for accepted assumptions and OPEN_QUESTIONS.md for unresolved details.
@@ -145,7 +145,7 @@ Persistent SQLite updates, including database files needed for normal operation 
 - Inventory Source Drives, Plex Drives and Quarantine. Gather file paths, names, media characteristics and identification status.
 - Reconcile the Plex Drives inventory in MediaOrganizer's SQLite database with Plex Media Server library records obtained through the Plex API. Identify files found only in the inventory and entries found only in Plex. Distinguish unavailable sources from confirmed discrepancies.
 - Require manual review of conflicting records before counting an episode as verified.
-- During normal operation, automatically request a Plex library refresh for files found on disk that Plex has not recognized. Group discoveries to avoid repeated refreshes for individual files. During Dry Run, allow only user-initiated refreshes.
+- During normal operation, automatically request a Plex library refresh for files found on disk that Plex has not recognized. Group discoveries to avoid repeated refreshes for individual files. Allow manual refreshes only in Dry Run. Never refresh automatically during Dry Run.
 - While Plex Media Server is offline, continue scanning accessible files, identifying media and comparing available information. Defer operations that require Plex verification until the server is available and verification succeeds.
 - Use The Movie Database (TMDB) and TheTVDB APIs.
 - When provider evidence conflicts, recommend TMDB for movies and TheTVDB for television during manual review. Manual corrections always take precedence over both providers.
@@ -590,4 +590,4 @@ These requirements govern future testing. They do not authorize implementation o
 
 ## 15. Requirements review and phase approval
 
-The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–15 were approved and merged. Phase 16 is authorized. Wait for explicit authorization before Phase 17.
+The user approved the requirements, workflows and screen mockups. Phases 1 and 2 are approved and merged, including the application foundation, settings, storage, recovery, activity logging and read-only inventory scanning. Phase 3 identification was approved and merged. Phase 4 comparison was approved and merged. Phases 5, 6 and 7 were approved and merged. Phase 8 validated isolated copies and was approved and merged. The read-only media authorization covers preparing and verifying the test collection. Phases 9–16 were approved and merged. Phase 17 is authorized for local synthetic checks. Wait for explicit authorization before Phase 18.

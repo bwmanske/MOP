@@ -72,7 +72,7 @@ void click(HWND h,int id) {
         wchar_t msg[512]{};
         GetDlgItemTextW(pop,65535,msg,512);
         std::wcerr<<msg<<L"\n";
-        throw std::runtime_error("Command timeout");
+        throw std::runtime_error("Command timeout for control "+std::to_string(id));
     }
 }
 Text controlText(HWND window,int id) {
@@ -443,6 +443,11 @@ void testScanUi(const fs::path& exe) {
         checkBanner(h,true);
         click(h,700);
         CHECK(GetDlgItem(h,703) && GetDlgItem(h,704));
+        CHECK(PostMessageW(h,WM_COMMAND,704,0));
+        auto refreshPrompt=app.find(L"#32770");
+        CHECK(controlText(refreshPrompt,1001).find(L"contacts Plex even in Dry Run")!=Text::npos);
+        closePrompt(refreshPrompt,IDNO);
+        checkBanner(h,true);
         click(h,702);
         for (int i=0;i<250 && !GetDlgItem(h,731);++i) Sleep(20);
         CHECK(controlText(h,731)==film.wstring() && !GetDlgItem(h,711));
@@ -633,6 +638,9 @@ void testBusyDryRun(const fs::path& exe) {
         CHECK(controlText(question,1001).find(L"Disable Dry Run")!=Text::npos);
         closePrompt(question,IDYES);
         checkBanner(h,false);
+        click(h,101);
+        click(h,700);
+        CHECK(GetDlgItem(h,703) && !GetDlgItem(h,704));
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }
