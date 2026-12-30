@@ -411,7 +411,13 @@ The [workflow coverage table](WORK_FLOWS.md#phase-17-local-workflow-review) sepa
 
 The simulated OpenRouter allowance uses integer millionths of a dollar. Serialize reservations against the available monthly amount. Keep unsettled charges in the original month, warn once when actual spending reaches 80 percent and recheck unresolved work after reset. Only the filename enters the simulated request. No model response can authorize a transfer. The fixture clock and in-memory ledger are test inputs, not a persistent billing service.
 
+Initialize the first month before displaying the balance. Under the same lock, apply the configured cap before each reservation and before resuming paused titles in a new month. A lower cap preserves existing charges and commitments. Show zero available if their total meets or exceeds the cap. Settle late charges under the original month's cap.
+
+Plex checks return a status code that selects a fixed diagnostic. Transport bodies and exception text cannot supply the message. Check the coverage display, persisted failure details and both CSV exports with synthetic markers. Separately compare the desktop's missing-credentials message to the recorded failure after closing the window.
+
 **Local validation.** All 24 x64 Release tests passed. The desktop test cancelled the Dry Run refresh prompt and confirmed the live screen omitted it. The provider test rejected a manual live request without invoking its transport. A separate check of three workflow runs found unchanged generated source contents, no staging directory and an empty library. A production-only build excluded the synthetic targets. Both desktop binaries passed the test-marker checks and the sandbox rejected an external input argument. These results apply only to local synthetic workloads.
+
+**Phase 17 corrective validation.** All 24 Release tests passed after the corrections. Three fresh Dry Run audits checked the ten expected generated files per run, an empty library, absence of staging and separate CSV contents. The production isolation audit passed again. In a disposable build the unchanged control passed and six separate fault cases failed as expected. These covered an uninitialized balance, stale caps at reservation and reset, a missed scan and marker disclosure in displayed or recorded text.
 
 ### Phase 8 initial validation
 

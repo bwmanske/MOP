@@ -284,42 +284,64 @@ PlexGet plexConnection() {
     });
     return session;
 }
+Text PlexSnapshot::message() const {
+    switch (status) {
+    case PlexStatus::Credentials: return L"Check Plex credentials and server URL. Use HTTPS or loopback HTTP.";
+    case PlexStatus::Stopped: return L"Plex check stopped";
+    case PlexStatus::Authentication: return L"Plex authentication paused. Correct credentials and restart.";
+    case PlexStatus::Unavailable: return L"Plex unavailable. Verification deferred.";
+    case PlexStatus::Incomplete: return L"Incomplete Plex library list";
+    case PlexStatus::Section: return L"Invalid Plex section";
+    case PlexStatus::Page: return L"Incomplete Plex page";
+    case PlexStatus::Numbering: return L"Unresolved Plex episode numbering";
+    case PlexStatus::Series: return L"Invalid Plex series key";
+    case PlexStatus::Media: return L"Plex media details unavailable";
+    case PlexStatus::Parts: return L"Missing Plex file information";
+    case PlexStatus::Path: return L"Invalid Plex file path";
+    case PlexStatus::NoLibraries: return L"No accessible Plex movie or TV libraries";
+    case PlexStatus::Connected: return L"Plex connected";
+    case PlexStatus::Checked: return L"Plex checked";
+    case PlexStatus::Local: return L"Local inventory only";
+    case PlexStatus::Invalid: return L"Invalid Plex response. Verification deferred.";
+    }
+    return L"Plex verification deferred.";
+}
 PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wait& wait) {
     PlexSnapshot result;
     if (!get) {
-        result.message=L"Check Plex credentials and server URL. Use HTTPS or loopback HTTP.";
+        result.status=PlexStatus::Credentials;
         return result;
     }
     try {
         auto fetch=[&](const Text& path) {
             for (unsigned attempt=0;attempt<4;++attempt) {
-                if (stop && stop()) throw Failure{L"Plex check stopped"};
+                if (stop && stop()) throw PlexStatus::Stopped;
                 auto r=get(path);
                 if (r.status==200) return JsonObject::Parse(r.body).GetNamedObject(L"MediaContainer");
                 if (r.status==401 || r.status==403)
-                    throw Failure{L"Plex authentication paused. Correct credentials and restart."};
+                    throw PlexStatus::Authentication;
                 if (attempt==3 || (r.status && r.status!=408 && r.status!=429 && r.status<500)) break;
                 auto delay=std::max(1u<<attempt,r.retryAfter);
                 if (wait) {
-                    if (!wait(delay)) throw Failure{L"Plex check stopped"};
+                    if (!wait(delay)) throw PlexStatus::Stopped;
                 } else {
                     auto until=GetTickCount64()+1000ULL*delay;
                     while (GetTickCount64()<until) {
-                        if (stop && stop()) throw Failure{L"Plex check stopped"};
+                        if (stop && stop()) throw PlexStatus::Stopped;
                         Sleep(100);
                     }
                 }
             }
-            throw Failure{L"Plex unavailable. Verification deferred."};
+            throw PlexStatus::Unavailable;
         };
         auto sections=fetch(L"/library/sections");
         auto list=sections.GetNamedArray(L"Directory",nullptr);
-        if (!list || sections.GetNamedNumber(L"size")!=list.Size()) throw Failure{L"Incomplete Plex library list"};
+        if (!list || sections.GetNamedNumber(L"size")!=list.Size()) throw PlexStatus::Incomplete;
         for (auto entry:list) {
             auto item=entry.GetObject();
             auto type=field(item,L"type"),id=field(item,L"key");
             if (type!=L"movie" && type!=L"show") continue;
-            if (!validId(id) || !result.sections.insert(id).second) throw Failure{L"Invalid Plex section"};
+            if (!validId(id) || !result.sections.insert(id).second) throw PlexStatus::Section;
             if (type==L"movie") result.movies=true;
             else result.shows=true;
             if (test) continue;
@@ -334,10 +356,10 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wa
                     auto size=data.GetNamedNumber(L"totalSize");
                     if (size<0 || size>10000000 || size!=int(size) || (total>=0 && size!=total) ||
                         data.GetNamedNumber(L"offset",0)!=offset || data.GetNamedNumber(L"size")!=count ||
-                        count+offset>size || (!count && offset<size)) throw Failure{L"Incomplete Plex page"};
+                        count+offset>size || (!count && offset<size)) throw PlexStatus::Page;
                     total=int(size);
                     for (int i=0;i<count;++i) {
-                        if (stop && stop()) throw Failure{L"Plex check stopped"};
+                        if (stop && stop()) throw PlexStatus::Stopped;
                         auto m=records.GetObjectAt(i);
                         PlexPart p;
                         p.section=id;
@@ -346,7 +368,7 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wa
                         if (kind==4) {
                             auto season=field(m,L"parentIndex"),episode=field(m,L"index");
                             if (!validId(season) || !validId(episode) || season.size()>4 || episode.size()>5)
-                                throw Failure{L"Unresolved Plex episode numbering"};
+                                throw PlexStatus::Numbering;
                             p.season=std::stoi(season); p.episode=std::stoi(episode);
                             p.id=shows[field(m,L"grandparentRatingKey")];
                         } else {
@@ -358,18 +380,18 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wa
                             }
                             if (kind==2) {
                                 auto key=field(m,L"ratingKey");
-                                if (!validId(key)) throw Failure{L"Invalid Plex series key"};
+                                if (!validId(key)) throw PlexStatus::Series;
                                 shows[key]=p.id; continue;
                             }
                         }
                         auto media=m.GetNamedArray(L"Media");
-                        if (!media.Size()) throw Failure{L"Plex media details unavailable"};
+                        if (!media.Size()) throw PlexStatus::Media;
                         for (auto version:media) {
                             auto parts=version.GetObject().GetNamedArray(L"Part");
-                            if (!parts.Size()) throw Failure{L"Missing Plex file information"};
+                            if (!parts.Size()) throw PlexStatus::Parts;
                             for (auto part:parts) {
                                 p.path=Text(part.GetObject().GetNamedString(L"file"));
-                                if (p.path.empty() || p.path.find(L'\0')!=Text::npos) throw Failure{L"Invalid Plex file path"};
+                                if (p.path.empty() || p.path.find(L'\0')!=Text::npos) throw PlexStatus::Path;
                                 result.parts.push_back(p);
                             }
                         }
@@ -381,11 +403,11 @@ PlexSnapshot readPlex(const PlexGet& get,const Canceled& stop,bool test,const Wa
             if (type==L"show") { load(2);load(4); }
             else load(1);
         }
-        if (result.sections.empty()) throw Failure{L"No accessible Plex movie or TV libraries"};
+        if (result.sections.empty()) throw PlexStatus::NoLibraries;
         result.complete=true;
-        result.message=test?L"Plex connected":L"Plex checked";
-    } catch (const Failure& f) { result.message=f.text; }
-    catch (...) { result.message=L"Invalid Plex response. Verification deferred."; }
+        result.status=test?PlexStatus::Connected:PlexStatus::Checked;
+    } catch (PlexStatus status) { result.status=status; }
+    catch (...) { result.status=PlexStatus::Invalid; }
     if (!result.complete) { result.parts.clear();result.sections.clear(); }
     return result;
 }

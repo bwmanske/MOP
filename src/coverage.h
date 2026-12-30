@@ -7,9 +7,15 @@ struct PlexPart {
     Text path,title,id,edition,section;
     int season=-1,episode=-1;
 };
+// Service payloads and exception strings cannot become display or activity text.
+enum class PlexStatus {
+    Credentials, Stopped, Authentication, Unavailable, Incomplete, Section, Page,
+    Numbering, Series, Media, Parts, Path, NoLibraries, Connected, Checked, Local, Invalid
+};
 struct PlexSnapshot {
     bool complete=false;
-    Text message;
+    PlexStatus status=PlexStatus::Invalid;
+    Text message() const;
     std::vector<PlexPart> parts;
     std::set<Text> sections;
     bool movies=false,shows=false;

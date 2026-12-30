@@ -1369,15 +1369,15 @@ struct Window {
             if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) throw StorageError{L"Cannot start Plex services."};
             struct Apartment { ~Apartment(){RoUninitialize();} } apartment;
             PlexSnapshot snapshot;
-            if (id==LocalReview || id==DeferPlan || id==RejectPlan) snapshot.message=L"Local inventory only";
+            if (id==LocalReview || id==DeferPlan || id==RejectPlan) snapshot.status=PlexStatus::Local;
             else {
                 auto get=plexConnection();
                 snapshot=readPlex(get,[this]{return stopTitles.load();},id==TestPlex || id==RefreshPlex);
                 if (stopTitles) throw StorageError{L"Coverage stopped."};
                 storage->recordProvider(2,snapshot.complete);
                 if (id==TestPlex) {
-                    if (!snapshot.complete) throw StorageError{snapshot.message};
-                    return snapshot.message;
+                    if (!snapshot.complete) throw StorageError{snapshot.message()};
+                    return snapshot.message();
                 }
                 if (id==RefreshPlex) {
                     if (!refreshPlex(get,snapshot,dry,true)) {

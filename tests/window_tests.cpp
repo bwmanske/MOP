@@ -1,4 +1,5 @@
 #include "storage.h"
+#include <algorithm>
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -427,6 +428,7 @@ void testScanUi(const fs::path& exe) {
         PostMessageW(h,WM_CLOSE,0,0);
         app.wait();
     }
+    Text coverageFailure;
     auto checkFile=[&](HWND h,const Text& expected) {
         for (int i=0;i<250;++i) {
             if (controlText(h,472)==expected) return;
@@ -459,7 +461,8 @@ void testScanUi(const fs::path& exe) {
         // All service variables were removed from the child environment.
         click(h,703);
         for (int i=0;i<250 && !GetDlgItem(h,730);++i) Sleep(20);
-        CHECK(controlText(h,730).find(L"Check Plex credentials")!=Text::npos);
+        coverageFailure=controlText(h,730);
+        CHECK(coverageFailure.find(L"Check Plex credentials")==0);
         click(h,701);
         // Complete the two startup timers before exercising the review buttons.
         // Both can rebuild the page between a button notification and its assertion.
@@ -495,6 +498,10 @@ void testScanUi(const fs::path& exe) {
     }
     {
         Storage db(s); db.open();
+        auto events=db.events(0,100,false);
+        CHECK(std::any_of(events.begin(),events.end(),[&](const Event& e) {
+            return e.result==L"Failed" && e.action==L"Library coverage" && e.detail==coverageFailure;
+        }));
         CHECK(db.identify(s,[](const Lookup& request) {
             Candidate c;
             c.provider=L"TMDB"; c.title=request.query; c.id=L"12"; c.year=L"2007";

@@ -139,7 +139,7 @@ Coverage reconcile(const std::vector<MediaItem>& items,const std::vector<Compari
                    const PlexSnapshot& server,bool diskComplete,const Settings& settings,const Canceled& stop) {
     Coverage out;
     out.diskComplete=diskComplete;out.serverComplete=server.complete;
-    out.message=server.message+(diskComplete?L" · Disk checked":L" · Plex folders incomplete");
+    out.message=server.message()+(diskComplete?L" · Disk checked":L" · Plex folders incomplete");
     std::map<Text,std::vector<const PlexPart*>> byPath;
     std::set<Text> diskPaths,coveredGroups,uncertain,unmatchedTitles;
     auto uncertainRecord=[&](const Text& id,const Text& title,const Text& label,int season,int episode) {

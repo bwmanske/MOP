@@ -269,6 +269,10 @@ Run the [Release suite](../README.md#review-phase-17) with the synthetic option 
 | Activity | `local_workflow` checks separate CSV exports, service failure details and the exact 30-day boundary after restart. `storage` and `quarantine_restore` exercise database and retention history. | Desktop Activity does not yet consolidate every isolated encoding and cleanup event. |
 | Storage and interruption | `staging`, `staging_links`, `inventory` and `mode_conflict` check reserve limits, partial transfers, missing locations, links and conflicting paths. | SMB permissions, server quotas, disconnect recovery and first-pass and incremental LAN throughput remain unmeasured. |
 
+For monitoring, check each notification against the exact paths, sizes, availability and stability flags. A second notification introduces a new file while a previously indexed movie becomes excluded. Retain that movie. A growing file changes size and keeps an old timestamp. Confirm one modification and defer it until the configured interval has elapsed. The fixture advances the scan clock without waiting ten minutes.
+
+For the allowance, check the first balance before any request. Lower and raise the configured cap with outstanding charges, then retry unresolved titles under a different monthly limit. For service failures, verify that only fixed diagnostics appear after restart and export.
+
 No local timing is a LAN acceptance threshold. The user deferred SMB, Plex test server access and LAN measurements. No Phase 18 acceptance data is used.
 
 ## Screen 7. Quarantine

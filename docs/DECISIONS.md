@@ -435,3 +435,7 @@ The clean Release suite passed all 23 tests. Dry Run comparisons preserved media
 ## Phase 17 authorization
 
 The user approved and merged Phase 16 and authorized Phase 17 on a new branch from main. Proceed with local synthetic checks only. Defer SMB, Plex server access and LAN measurements. Local simulated responses and generated data do not establish interoperability, permission to use real media or a minimum network speed. Phase 18 needs separate explicit authorization.
+
+### Phase 17 corrective review
+
+The user approved four corrections on the same branch. Apply revised spending caps and initialize the first balance, verify successive notifications against exact inventory changes and exercise the real service diagnostics through display, activity storage and export. Repeat local synthetic tests, both safety audits and pre-merge review. Keep Phase 18 on hold.
