@@ -14,6 +14,7 @@ The three cleanup questions from the requirements review are resolved in section
 - Set a minimum acceptable LAN scanning speed after baseline measurements are available.
 
 ## Validation before adoption or distribution
+- Monitor the desktop window test for intermittent command timeouts. One Phase 16 corrective run timed out. The clean Release suite passed all 23 tests and three further window and cleanup runs passed without increasing the timeout. The cause is unconfirmed.
 - Phase 15 uses a local same-volume rename and simulates an unavailable source by withholding its root. Validate actual SMB disconnections and cross-volume recovery separately before live quarantine. The desktop sample has a fixed alternative restore directory. General destination selection and the full review filters remain for integration testing.
 - Validate audible A/B switching, long playback and network buffering using separately authorized fixtures. Expand timing coverage beyond the synthetic variable-rate and positive-offset examples. Evaluate picture and soundtrack rankings against independent human reviews.
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.

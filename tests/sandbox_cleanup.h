@@ -79,28 +79,60 @@ inline bool confirmAbsence(Queue& q,int id,ScanState state) {
         auto& e=rows[0];
         if (e.state!=L"Retained" && e.state!=L"Removal pending") return false;
         q.vault.check(e);q.vault.folders(e.path,false);
+        bool present=false;
         for (auto& f:fs::directory_iterator(fs::path(e.path).parent_path()))
-            if (!_wcsicmp(f.path().c_str(),e.path.c_str())) return false;
+            if (!_wcsicmp(f.path().c_str(),e.path.c_str())) present=true;
+        if (present) {
+            if (e.state==L"Removal pending") {
+                auto pin=lockFile(e.path,e.stamp);
+                q.modeEpoch=++Queue::nextEpoch; // Require a new review after interruption.
+                q.vault.record(e,L"Retained");
+            }
+            return false;
+        }
         if (!absent(e.path)) return false;
         q.vault.record(e,L"Confirmed absent on complete scan",true);
         return true;
     } catch (const std::exception&) {return false;}
 }
+inline void recoverRemovals(Queue& q) {
+    if (q.dry) return;
+    for (auto& e:q.vault.list()) if (e.state==L"Removal pending") {
+        if (!confirmAbsence(q,e.id,ScanState::Complete) && q.vault.list(e.id).at(0).state==L"Removal pending")
+            q.event(L"Interrupted cleanup needs review. Check the retained file and storage.");
+    }
+}
 struct Part {
     Text key,edition,section,version;
     fs::path path;
     unsigned generation=0;
+    Text mediaId;
+    bool matches(const Part& want) const {
+        return path==want.path && section==want.section && edition==want.edition &&
+            key==want.key && generation>=want.generation && version==want.version && mediaId==want.mediaId;
+    }
 };
 struct Server {
     bool complete=true;
     std::vector<Part> parts;
-    std::set<Text> pending;
+    std::map<fs::path,Part> pending;
     std::vector<Text> requests;
     bool refresh(bool dry,bool manual) {
         PlexSnapshot snapshot;
         snapshot.complete=complete;
-        snapshot.sections=pending;
-        if (manual && !dry) return false;
+        if (!complete || manual!=dry) return false;
+        for (auto it=pending.begin();it!=pending.end();) {
+            auto& want=it->second;
+            if (std::any_of(parts.begin(),parts.end(),[&](const Part& part){return part.matches(want);})) {
+                it=pending.erase(it);
+                continue;
+            }
+            try {
+                auto pin=lockFile(want.path,want.version);
+                snapshot.sections.insert(want.section);
+                ++it;
+            } catch (const std::exception&) {it=pending.erase(it);}
+        }
         bool sent=refreshPlex([&](const Text& url) {
             requests.push_back(url);return Response{200,L"",0};
         },snapshot,dry,manual);
@@ -123,7 +155,7 @@ class Delivery {
     std::set<int> retired;
 public:
     Delivery(Queue& queue,const Plan& verified):q(queue),plan(verified) {
-        REQUIRE(!q.dry && q.vault.enter(plan));
+        REQUIRE(!q.dry && (plan.produced.empty() || !plan.mediaId.empty()) && q.vault.enter(plan));
         for (auto& source:plan.sources) {
             auto e=q.vault.list(source.id).at(0);
             REQUIRE(e.stamp==source.stamp && e.state==L"Retained");
@@ -152,6 +184,7 @@ public:
     }
     bool observe(const Text& key,unsigned generation,const Text& previous={}) {
         bool individual=approvals.count(key) && approvals.at(key)==q.modeEpoch;
+        if (placed.count(key) && generation<placed.at(key).expected.generation) return false;
         if (q.dry || !generation || baseline[key]!=previous || (!previous.empty() && !individual)) return false;
         for (auto& r:plan.produced) if (r.key==key) {
             auto path=destination(r);
@@ -159,7 +192,9 @@ public:
             auto current=fingerprint(path);
             if (current.digest!=r.digest || current.stamp()==previous) return false;
             auto section=plan.sources.front().type==L"TV"?L"2":L"1";
-            placed[key]={{key,plan.edition,section,current.stamp(),path,generation},previous,individual};
+            if (placed.count(key) && generation==placed.at(key).expected.generation &&
+                current.stamp()!=placed.at(key).expected.version) return false;
+            placed[key]={{key,plan.edition,section,current.stamp(),path,generation,plan.mediaId},previous,individual};
             return true;
         }
         return false;
@@ -167,6 +202,14 @@ public:
     Action reconcile(Server& server,const Inventory& disk,const Inventory& plex) {
         if (plan.primary!=Encoded || plan.reasons!=Encoded || plan.produced.empty() ||
             !server.complete || originals.empty()) return Action::Hold;
+        // Record the entire snapshot before any locked or unavailable output
+        // can short-circuit verification of another episode.
+        for (auto& entry:placed) {
+            auto& want=entry.second.expected;
+            for (auto& part:server.parts)
+                if (!_wcsicmp(part.path.c_str(),want.path.c_str()) && part.generation>want.generation)
+                    want.generation=part.generation;
+        }
         try {
             std::vector<Lock> pins;
             auto missing=plan.required;
@@ -181,15 +224,17 @@ public:
                 if (fingerprint(want.path).digest!=r.digest) return Action::Hold;
                 int matches=0;
                 for (auto& part:server.parts) {
-                    if (part.path!=want.path && !(part.key==want.key && part.edition==want.edition)) continue;
-                    if (part.path!=want.path || part.section!=want.section || part.edition!=want.edition ||
-                        part.key!=want.key || part.generation<want.generation || part.version!=want.version ||
-                        part.version==placement.previous) {review=true;continue;}
+                    bool samePath=_wcsicmp(part.path.c_str(),want.path.c_str())==0;
+                    if (!samePath && !(part.mediaId==want.mediaId && part.key==want.key &&
+                        part.edition==want.edition)) continue;
+                    if (!part.matches(want) || part.version==placement.previous) {review=true;continue;}
                     ++matches;
                 }
                 if (matches>1) review=true;
-                if (!matches) ready=false;
-                if (!matches) server.pending.insert(want.section);
+                if (!matches) {
+                    ready=false;
+                    server.pending[want.path]=want;
+                } else server.pending.erase(want.path);
             }
             for (auto& key:missing) {
                 if (!disk.complete || !plex.complete) return Action::Hold;
@@ -236,7 +281,10 @@ class Sources {
         bool removed=false;
     };
     std::map<fs::path,Item> owned;
-    struct Proof {Copy output;Text group;fs::path subtitle;Text subtitleStamp;};
+    struct Proof {
+        Copy output;
+        std::map<fs::path,Text> sidecars;
+    };
     std::map<Text,Proof> processed;
     std::map<fs::path,std::pair<Text,Text>> leaves;
     std::set<fs::path> roots;
@@ -270,7 +318,17 @@ class Sources {
             if (file.path()==temporary) continue;
             if (!owned.count(file.path()) || owned.at(file.path()).removed) return false;
         }
-        return downloadIssue(settings,(downloads/(item.group+L".nzb")).wstring()).empty();
+        if (!downloadIssue(settings,(downloads/(item.group+L".nzb")).wstring()).empty()) return false;
+        // The fixture manifest identifies opaque temporary names too. An
+        // unclassified file cannot establish that this download is complete.
+        for (auto& file:fs::recursive_directory_iterator(temporary)) {
+            auto attrs=GetFileAttributesW(file.path().c_str());
+            if (attrs==INVALID_FILE_ATTRIBUTES || (attrs&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+            if (attrs&FILE_ATTRIBUTE_DIRECTORY) continue;
+            auto it=owned.find(file.path());
+            if (it==owned.end() || it->second.removed || it->second.group==item.group) return false;
+        }
+        return true;
     }
     static Text extension(const fs::path& path) {
         auto ext=path.extension().wstring();
@@ -308,10 +366,12 @@ public:
     }
     // Only the generated, fully decoded output with the exact selectable
     // subtitle can establish the association used for automatic removal.
-    void verify(Lab& lab,const fs::path& output,const fs::path& subtitle) {
+    void verify(Lab& lab,const fs::path& output,const fs::path& subtitle,
+                const std::set<fs::path>& artwork) {
         REQUIRE(!q.dry && allowed(subtitle) && extension(output)==L".mkv");
         q.vault.pathCheck(output,L"Encode");q.vault.folders(output,false);
         auto& item=owned.at(subtitle);
+        processed.erase(item.group);
         auto sub=lockFile(subtitle,item.copy.stamp());
         auto file=fingerprint(output);
         auto pin=lockFile(output,file.stamp());
@@ -323,7 +383,16 @@ public:
         auto extract=[&](const fs::path& path) {return lab.ff(L"-i "+arg(path)+L" -map 0:s:0 -c:s srt -f srt -");};
         auto cues=extract(subtitle);
         REQUIRE(!cues.empty() && cues==extract(output));
-        processed[item.group]={file,item.group,subtitle,item.copy.stamp()};
+        Proof proof{file,{{subtitle,item.copy.stamp()}}};
+        for (auto& art:artwork) {
+            auto& candidate=owned.at(art);
+            REQUIRE(allowed(art) && !candidate.removed && candidate.group==item.group &&
+                art.parent_path()==subtitle.parent_path() && art.stem()==output.stem() &&
+                (extension(art)==L".jpg" || extension(art)==L".png"));
+            auto checked=lockFile(art,candidate.copy.stamp());
+            proof.sidecars.emplace(art,candidate.copy.stamp());
+        }
+        processed[item.group]=std::move(proof);
     }
     struct Approval { Text revision;bool sample=false;unsigned epoch=0; };
     Approval approve(const fs::path& path,bool confirmedSample=false) {
@@ -342,7 +411,8 @@ public:
             Lock output;
             if (processed.count(item.group)) {
                 auto& proof=processed.at(item.group);
-                if (ext==L".jpg" || ext==L".png" || (path==proof.subtitle && proof.subtitleStamp==item.copy.stamp())) {
+                auto verified=proof.sidecars.find(path);
+                if (verified!=proof.sidecars.end() && verified->second==item.copy.stamp()) {
                     output=lockFile(proof.output.path,proof.output.stamp());
                     automatic=true;
                 }

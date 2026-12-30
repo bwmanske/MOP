@@ -346,6 +346,12 @@ Recheck skipped episodes in both inventories. Hold all contributors if any requi
 
 Generated download groups model elapsed stability and associated temporary work. Recheck exclusions, file identity and output evidence. Compare extracted selectable subtitle cues with the original and decode the generated MKV. Remove only owned empty leaf directories after successful processing. Dry Run previews make no filesystem changes.
 
+**Evidence freshness.** Bind the simulated movie or series and season identity to the verified plan. Never reduce the latest observation generation for a placement, including when a newer record at the same location conflicts. Ignore unrelated titles at other paths. Track outstanding refreshes by placement, recheck the current disk version and simulated records at dispatch, then group the remaining requests by library section.
+
+**Interrupted removal.** On restart or return from Dry Run, scan the accessible parent directory of each pending removal. Retire the record only after confirmed absence. If the checked file still matches, return it to retained status and invalidate prior confirmation. Leave changed, locked or inaccessible files pending for review. Recovery never replays a deletion.
+
+**Source associations.** Check the temporary subtree against both the download manifest and filename evidence. Unclassified work blocks automatic cleanup. Capture the approved fixture artwork paths and revisions alongside the verified output and subtitle. A shared group label alone cannot authorize removal of later or unrelated artwork.
+
 ### Production policy
 
 For identified media, use `<Type>\<Reason>\<SourceID>` below the quarantine root, followed by the series and season for TV. Use `Unidentified\<SourceID>` for unknown media types. The source identifier refers to the original drive or share even after staging. Use a stable local label that does not expose a server address. Keep the original source path and pre-quarantine path distinct. Failed processing returns the input to its staging location.

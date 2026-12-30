@@ -425,3 +425,9 @@ The user approved six corrections on the existing branch. Validate the complete 
 ## Phase 16 authorization
 
 The user approved the Phase 15 merge and authorized Phase 16 on a new branch from main. Simulate external placement and Plex evidence. Exercise cleanup only on disposable generated fixtures. Access to real downloads, media, shares and Plex remains outside this scope. Phase 17 requires separate explicit authorization.
+
+### Phase 16 corrective review
+
+The user approved six corrections on the Phase 16 branch. Reject older observations, protect downloads with associated temporary work, verify the specific artwork, reconcile interrupted removals, distinguish unrelated titles and discard obsolete refresh requests. Add regressions, repeat synthetic testing and both safety audits, then review again before merging. Phase 17 remains on hold.
+
+The clean Release suite passed all 23 tests. Dry Run comparisons preserved media listings and fingerprints. A production-only build excluded the cleanup target, both desktop executables passed the isolation checks and the sandbox rejected external input. The [open questions](OPEN_QUESTIONS.md#validation-before-adoption-or-distribution) record an earlier window timeout and repeat results.

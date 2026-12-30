@@ -41,6 +41,9 @@ struct Plan {
     bool approved=false,individual=false;
     int confidence=100;
     Text edition;
+#ifdef MOP_CLEANUP_TEST
+    Text mediaId; // Movie identity or series identity plus season.
+#endif
 private:
     friend struct Journal;
     friend struct sandbox::Queue;
@@ -51,6 +54,9 @@ private:
     Text binding() const {
         std::wostringstream out;
         out<<primary<<L' '<<std::quoted(edition);
+#ifdef MOP_CLEANUP_TEST
+        out<<L" I "<<std::quoted(mediaId);
+#endif
         for (auto& s:sources) out<<L" S "<<s.id<<std::quoted(s.type)<<std::quoted(s.drive)
             <<std::quoted(s.original.wstring())<<std::quoted(s.stage.wstring())<<std::quoted(s.stamp);
         for (auto& k:required) out<<L" K "<<std::quoted(k);

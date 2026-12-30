@@ -253,6 +253,8 @@ Run the [isolated test](../README.md#review-phase-16). The fixture operator move
 
 The download cases exercise temporary work, exclusions, review decisions, verified subtitles and artwork, and preservation of roots and nonempty directories. The test has no live Plex connection or desktop cleanup controls.
 
+The regression cases deliver observations out of order, insert an unrelated movie with the same edition and resolve queued refreshes before dispatch. They also simulate an opaque temporary filename, changed artwork and a restart during deletion. Check that absent records clear, unchanged files return to retained status and changed or unavailable files stay protected. The test compares media tree listings and fingerprints across Dry Run previews.
+
 ## Screen 7. Quarantine
 
 North Pier has now been encoded. The original is protected under **TV → Encoded Originals → Source A**. The new episode is visible at its final location on disk, but Plex has not yet confirmed that version.

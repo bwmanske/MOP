@@ -219,6 +219,9 @@ struct Permit {
 
 // Only generated fixed names are legal. The checkpoint never supplies paths,
 // executable names, command lines, service endpoints or encoding options.
+#ifdef MOP_CLEANUP_TEST
+namespace cleanup { inline void recoverRemovals(Queue&); }
+#endif
 struct Queue {
     fs::path base=fs::current_path(),root,stage,output;
     FixtureTree tree{base};
@@ -266,6 +269,9 @@ struct Queue {
         }
         REQUIRE((in>>std::ws).eof());
         if (!dry && !vault.recoverGroups()) event(L"Contributors pending review. Check staging and quarantine.");
+#ifdef MOP_CLEANUP_TEST
+        if (!dry) cleanup::recoverRemovals(*this);
+#endif
         if (!jobs.empty()) {
             for (auto path:{stage,output.parent_path(),output}) tree.reopen(path);
             for (auto& j:jobs) {
@@ -550,12 +556,15 @@ struct Queue {
         j.issue.clear();j.state=Ready;j.digest.clear();save(&j);
     }
 #ifdef MOP_CLEANUP_TEST
-    unsigned modeEpoch=0;
+    // Approval tokens are memory-only. A reopened queue must never reissue
+    // a token that a review in this process could still hold.
+    inline static std::atomic<unsigned> nextEpoch{0};
+    unsigned modeEpoch=++nextEpoch;
 #endif
     void mode(bool simulation) {
         if (simulation==dry) return;
 #ifdef MOP_CLEANUP_TEST
-        ++modeEpoch;
+        modeEpoch=++nextEpoch;
 #endif
         armed=false;deadline=0;
         if (simulation) {
@@ -578,6 +587,9 @@ struct Queue {
             REQUIRE(permit.open(root/L"execution.permit",true));
             dry=false;
             if (!vault.recoverGroups()) event(L"Contributors pending review.");
+#ifdef MOP_CLEANUP_TEST
+            cleanup::recoverRemovals(*this);
+#endif
         }
         save();
     }
