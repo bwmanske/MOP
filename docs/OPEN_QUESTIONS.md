@@ -6,6 +6,7 @@ The three cleanup questions from the requirements review are resolved in section
 - Monitor concurrent sandbox preflight. One two-job run stopped at the combined preflight assertion. The original diagnostic did not identify the failing condition. The sandbox now serializes the short planning and preset checks, logs review details in tests and still runs encodes concurrently. Three consecutive desktop suite repeats passed. The original cause remains unconfirmed.
 - Investigate intermittent single-episode trim timing before live encoding. During Phase 14 testing, one generated 10 fps encode had a 185 ms first interval. Verification blocked publication. Three unchanged repeats and the final full suite passed. Keep rejecting this gap even when the frame count is correct.
 - Final Plex placement and backup procedures are deferred at the user's request.
+- Identify reliable server evidence for a new file at an unchanged path. Phase 16 supplies a simulated observation generation and file version. Confirm actual server capabilities before relying on either. Validate download group membership and stability separately from the generated fixture manifest and simulated clock.
 
 ## Acceptance criteria
 - Validate identification confidence on independently labeled representative examples. Synthetic test scores do not establish the 99% production acceptance target.
@@ -18,7 +19,7 @@ The three cleanup questions from the requirements review are resolved in section
 - Verify tool capabilities and review third-party licensing for the specific builds selected for distribution.
 
 ## Development status
-- Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.
+- Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
 - Phase 6 includes movie and TV reconciliation, Plex coverage, grouped review and Dry Run staging plans.
 - Phase 7 covers explicitly approved staging moves, transfer verification, recovery, retry and free-space handling, and Dry Run safeguards. Phase 9 adds Dry Run encoding previews. Live encoding and quarantine remain deferred.
 - Phase 10 validates preset exports, streams, subtitle timestamps, candidate cuts and free space in Dry Run. Before live execution, confirm effective encoder behavior, no burn-in, dialogue synchronization, story continuity and the actual output size. Recheck capacity immediately before any future write. A preview is never an approval.

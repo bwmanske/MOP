@@ -191,9 +191,10 @@ struct Screen {
             REQUIRE(temporary.h!=INVALID_HANDLE_VALUE);
             click(770,true);
             SendMessageW(window,WM_NULL,0,0);
-            REQUIRE(GetDlgItem(window,770));
+            REQUIRE(find(L"MOP.Sandbox",770)==window);
             click(770);answer(IDCANCEL,IDCANCEL);
-            REQUIRE(GetDlgItem(window,770));
+            // Closing the prompt can precede rebuilding the parent controls.
+            REQUIRE(find(L"MOP.Sandbox",770)==window);
         };
         conflict();
         click(770);answer(IDCANCEL,IDYES);answer(1001,IDYES);

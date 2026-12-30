@@ -150,12 +150,7 @@ struct Journal {
             if (!nested) store.sql("COMMIT");
         } catch (...) {if (!nested) sqlite3_exec(store.db,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
     }
-    // Atomic, same-volume rename of the checked handle. No copy/delete fallback.
-    void move(const fs::path& from,const fs::path& to,const Text& stamp) {
-        REQUIRE(!dry);
-        tree.destination(to);
-        Handle h{CreateFileW(from.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+    static void verifyHandle(const Handle& h,const Text& stamp) {
         BY_HANDLE_FILE_INFORMATION info{};
         REQUIRE(GetFileInformationByHandle(h.h,&info) && info.nNumberOfLinks==1 &&
             !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)));
@@ -170,6 +165,14 @@ struct Journal {
             std::to_wstring((uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow)+L"/"+
             std::to_wstring(ticks(info.ftCreationTime));
         REQUIRE(c.stamp()==stamp);
+    }
+    // Atomic, same-volume rename of the checked handle. No copy/delete fallback.
+    void move(const fs::path& from,const fs::path& to,const Text& stamp) {
+        REQUIRE(!dry);
+        tree.destination(to);
+        Handle h{CreateFileW(from.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        verifyHandle(h,stamp);
         DWORD bytes=DWORD(to.native().size()*sizeof(wchar_t));
         std::vector<BYTE> storage(sizeof(FILE_RENAME_INFO)+bytes);
         auto rename=reinterpret_cast<FILE_RENAME_INFO*>(storage.data());

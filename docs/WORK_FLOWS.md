@@ -247,6 +247,12 @@ The live queue shows the North Pier job in progress, an independently approved m
 3. Enable the sandbox and choose **Restore**. Confirm the destination. An occupied name stays untouched. After a conflict, choose **Restore** again. **Yes** retries the original location, **No** proposes the Alternative folder and **Cancel** leaves the file in Quarantine. Confirm the selected path before any move. The verified output remains in Encode. If the output is unavailable, the queue shows a pending check and retries while enabled.
 4. Run the quarantine regression test for the other retention classes, TV coverage, multiple contributors, simulated offline shares, partial failures and interrupted restores. These cases use local disposable files. The following product mockup includes future Plex and cleanup controls.
 
+## Phase 16 cleanup review
+
+Run the [isolated test](../README.md#review-phase-16). The fixture operator moves generated outputs into a mock library. Missing episodes, stale records, duplicate matches and locked files keep originals in quarantine. Check that Dry Run leaves originals in place and that complete evidence releases all eligible contributors. Indefinite holds require separate confirmation of the selection, file count and recoverable space.
+
+The download cases exercise temporary work, exclusions, review decisions, verified subtitles and artwork, and preservation of roots and nonempty directories. The test has no live Plex connection or desktop cleanup controls.
+
 ## Screen 7. Quarantine
 
 North Pier has now been encoded. The original is protected under **TV → Encoded Originals → Source A**. The new episode is visible at its final location on disk, but Plex has not yet confirmed that version.
@@ -293,4 +299,4 @@ The initial review is complete. Retain these questions for future usability chec
 | Encoding | Is the difference between pausing one job and pausing the queue clear? |
 | Quarantine | Can you identify the missing evidence without opening another screen? |
 
-Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.
+Related documents include the [detailed design](DETAILED_DESIGN.md) and [open questions](OPEN_QUESTIONS.md). Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.

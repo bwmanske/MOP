@@ -1,6 +1,6 @@
 # MediaOrganizer | Detailed design for review
 
-**Phase**  Phases 1–14 are approved and merged. Phase 15 is authorized for isolated quarantine and restoration. Phase 16 requires separate explicit approval.
+**Phase**  Phases 1–15 are approved and merged. Phase 16 is authorized for isolated Plex simulation and cleanup. Phase 17 requires separate explicit approval.
 
 The approved behavior is recorded in [Requirements](REQUIREMENTS.md) and [Decisions](DECISIONS.md). Component boundaries, storage structures, screens, tool choices and failure handling below are proposed design choices. [Open questions](OPEN_QUESTIONS.md) distinguishes deferred policy from items needing later validation.
 
@@ -337,6 +337,14 @@ For the named TV fixtures, parse the original and staged identifications indepen
 Persist the operation identifier, expected member count and contributor IDs alongside entry intents. Confirm the whole group in one transaction. Until then, keep every member unavailable for individual restoration. Recover an unfinished group by checking all locations and identities, then returning moved members to staging. Leave the entire group pending if a member is ambiguous or storage is inaccessible. Do not move files during Dry Run.
 
 A missing or unreadable output suspends verification and cancels simulated shutdown. Retry while enabled. Only a positively observed digest mismatch establishes a changed output. Journal a restored staging identity together with removal of its quarantine row. On reopening, refresh only the change time if the source identity, hash, size, modification time, directories, tools and preset still match. Keep the recovery marker until the queue checkpoint is durable.
+
+### Phase 16 isolated verification
+
+Only the opt-in cleanup test creates a mock library and simulates external placement. Capture the prior file identity before placement and require individual replacement approval against that version. Compare the placed content with the verified output digest. Require exactly one matching mock Plex part with the expected path, section, edition, episode or film, file version and a sufficiently recent observation. Group refresh requests by section through an in-memory transport. Dry Run permits only manual refresh.
+
+Recheck skipped episodes in both inventories. Hold all contributors if any required evidence is uncertain. Lock replacements and retained files before removal, journal each pending action and delete through the checked handle. Confirm absence before retiring a record. Explicit review of indefinite holds binds the selection to the displayed count, recoverable bytes and current mode. A complete scan of an accessible parent can confirm external removal.
+
+Generated download groups model elapsed stability and associated temporary work. Recheck exclusions, file identity and output evidence. Compare extracted selectable subtitle cues with the original and decode the generated MKV. Remove only owned empty leaf directories after successful processing. Dry Run previews make no filesystem changes.
 
 ### Production policy
 

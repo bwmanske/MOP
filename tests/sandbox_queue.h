@@ -549,8 +549,14 @@ struct Queue {
         if (!valid) {fail(j,L"Source, tool, preset or destination changed.");return;}
         j.issue.clear();j.state=Ready;j.digest.clear();save(&j);
     }
+#ifdef MOP_CLEANUP_TEST
+    unsigned modeEpoch=0;
+#endif
     void mode(bool simulation) {
         if (simulation==dry) return;
+#ifdef MOP_CLEANUP_TEST
+        ++modeEpoch;
+#endif
         armed=false;deadline=0;
         if (simulation) {
             for (auto& w:workers) w.second->stop=true;

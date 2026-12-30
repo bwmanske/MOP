@@ -77,6 +77,9 @@
 !/tests/sandbox_tests.cpp
 !/tests/sandbox_retention.h
 !/tests/retention_tests.cpp
+!/tests/retention_fixtures.h
+!/tests/sandbox_cleanup.h
+!/tests/cleanup_tests.cpp
 !/tests/fixture_tree.h
 !/tests/fixture_tree_tests.cpp
 !/src/output_checks.cpp

@@ -421,3 +421,7 @@ The user approved the Phase 14 merge and authorized Phase 15 on a new branch fro
 ### Phase 15 corrective review
 
 The user approved six corrections on the existing branch. Validate the complete episode set, recover interrupted groups together, defer when output checks are unavailable, bind verification to the specific contributors and replacement, reconcile restored input evidence across restarts and allow a choice after a restore conflict. Repeat synthetic tests, both safety audits and the pre-merge review. Keep Phase 16 on hold.
+
+## Phase 16 authorization
+
+The user approved the Phase 15 merge and authorized Phase 16 on a new branch from main. Simulate external placement and Plex evidence. Exercise cleanup only on disposable generated fixtures. Access to real downloads, media, shares and Plex remains outside this scope. Phase 17 requires separate explicit authorization.
